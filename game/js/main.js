@@ -4,8 +4,9 @@
 // ══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
 import { ROLES, CITIZEN_EFFECT, DEFAULT_SETTINGS, assignRoles, nightTurns, resolveNight, tallyVotes, checkWin, activeDebuffs, shuffle } from './rules.js';
-import { buildWorld, makeBall, makePuddle, makeLabel, MAP_RADIUS, PLAYER_R, ZONES } from './world.js';
+import { buildWorld, makeBall, makePuddle, makeLabel, MAP_RADIUS, PLAYER_R, ZONES, HOUSE_RING } from './world.js';
 import { runMission, missionFor } from './missions.js';
+import { createFx } from './fx.js';
 
 // ── URL 옵션 (테스트용): ?role=police&fast=1&bact=2 ──
 const Q = new URLSearchParams(location.search);
@@ -28,18 +29,41 @@ const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
 const scene = new THREE.Scene();
-const DAY_BG = new THREE.Color(0xffd9de), NIGHT_BG = new THREE.Color(0x0a0f2a);
-scene.background = DAY_BG.clone();
-scene.fog = new THREE.Fog(DAY_BG.clone(), 60, 140);
-const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 400);
-const hemi = new THREE.HemisphereLight(0xffffff, 0xd08890, 1.6);
-const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(20, 40, 10);
+const FOG_DAY = new THREE.Color(0xffe6ee), FOG_NIGHT = new THREE.Color(0x1d1a45);
+scene.fog = new THREE.Fog(FOG_DAY.clone(), 50, 130);
+const EYE = 1.35; // 1인칭 눈높이
+const camera = new THREE.PerspectiveCamera(72, 1, 0.1, 600);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+const hemi = new THREE.HemisphereLight(0xffffff, 0xffb3c6, 1.9);
+const sun = new THREE.DirectionalLight(0xfff4e0, 1.5); sun.position.set(20, 40, 10);
 scene.add(hemi, sun);
-const myLight = new THREE.PointLight(0x9ab4ff, 0, 18, 1.5); scene.add(myLight);
+// 밤: 내 손전등
+const flash = new THREE.SpotLight(0xfff2c0, 0, 40, 0.6, 0.7, 1);
+flash.position.set(0, 0, 0); camera.add(flash); camera.add(flash.target); flash.target.position.set(0, -1.2, -12);
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
-const world = buildWorld(scene, NAMES.length);
+const world = buildWorld(scene, COLORS);
+const fx = createFx(scene);
+
+// 환경(낮/밤/회의) 전환: night 값을 부드럽게 바꿈
+const ENV = { night: 0, target: 0, fogNear: 50, fogFar: 130 };
+function setEnv(mode) {
+  const d = activeDebuffs(G.players);
+  if (mode === 'night') { ENV.target = 1; ENV.fogNear = 12; ENV.fogFar = 55; }
+  else { ENV.target = 0; ENV.fogNear = (mode === 'day' && d.lowVision) ? 4 : 50; ENV.fogFar = (mode === 'day' && d.lowVision) ? 18 : 130; }
+}
+function updEnv(dt) {
+  ENV.night += (ENV.target - ENV.night) * Math.min(1, dt * 1.5);
+  const n = ENV.night;
+  world.setNight(n);
+  scene.fog.color.copy(FOG_DAY).lerp(FOG_NIGHT, n);
+  scene.fog.near += (ENV.fogNear - scene.fog.near) * Math.min(1, dt * 2);
+  scene.fog.far += (ENV.fogFar - scene.fog.far) * Math.min(1, dt * 2);
+  hemi.intensity = 1.9 - n * 1.45; sun.intensity = 1.5 - n * 1.3;
+  sun.color.setHex(n > .5 ? 0x9ab4ff : 0xfff4e0);
+}
 
 // ══════════════ 게임 상태 ══════════════
 const G = {
@@ -49,6 +73,7 @@ const G = {
   na: {}, guardHouse: null, lastNight: null,
   timerEnd: 0, timerEl: null,
   interact: null, busy: false, controlsOn: false,
+  yaw: 0, pitch: -0.05, speaker: null, // 1인칭 시점
   nightActor: null, // 내가 행동 중인 밤 턴 정보
   chatLog: [],
 };
@@ -73,7 +98,10 @@ function setupPlayers() {
   for (const p of G.players) {
     const h = p.house;
     const lab = makeHouseLabel(p);
-    lab.position.set(h.x, 6.2, h.z); scene.add(lab); h.label = lab;
+    lab.position.set(h.x, 7.6, h.z); scene.add(lab); h.label = lab;
+    // 문 옆 문패 (1인칭 눈높이)
+    const plate = makeLabel(p.name + '의 집', { size: 0.55, bg: CSS(p.color) + 'ee' });
+    plate.position.copy(h.door).lerp(new THREE.Vector3(h.x, 0, h.z), 0.35).setY(3.6); scene.add(plate);
   }
   const goodCount = G.players.filter(p => p.role !== 'bacteria').length;
   G.missionTarget = goodCount * 2 * 3; // 몸 팀 전원이 약 3일 동안 미션을 하면 100%
@@ -85,9 +113,10 @@ function placeAtHouse(p) {
   p.pos.copy(p.house.door); p.target = null;
   p.group.position.copy(p.pos);
   p.facing = Math.atan2(-p.pos.x, -p.pos.z);
+  if (p === G.me) G.yaw = Math.atan2(p.pos.x, p.pos.z); // 집 문을 나서며 회의실 쪽을 봄
 }
 
-// ══════════════ 입력 ══════════════
+// ══════════════ 입력 (1인칭) ══════════════
 const keys = {};
 addEventListener('keydown', e => {
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
@@ -95,14 +124,46 @@ addEventListener('keydown', e => {
   if ((e.code === 'KeyE' || e.code === 'Space') && !e.repeat) { e.preventDefault(); doInteract(); }
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
-const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
-canvas.addEventListener('pointerdown', e => {
-  if (!G.controlsOn || G.busy) return;
-  ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
-  ray.setFromCamera(ndc, camera);
-  const hit = ray.intersectObject(world.ground)[0];
-  if (hit) G.me.target = new THREE.Vector3(hit.point.x, 0, hit.point.z);
+const canLook = () => (G.controlsOn && !G.busy) || (G.phase === 'meeting' && $('modal').classList.contains('hidden'));
+// PC: 화면 클릭 → 마우스로 둘러보기 (Esc로 해제)
+canvas.addEventListener('click', () => { if (G.controlsOn && !G.busy && !IS_TOUCH && canvas.requestPointerLock) canvas.requestPointerLock(); });
+document.addEventListener('mousemove', e => {
+  if (document.pointerLockElement !== canvas) return;
+  G.yaw -= e.movementX * 0.0024; G.pitch = THREE.MathUtils.clamp(G.pitch - e.movementY * 0.0024, -1.2, 1.0);
 });
+document.addEventListener('pointerlockchange', () => $('look-hint').classList.toggle('hidden', document.pointerLockElement === canvas || IS_TOUCH));
+function releaseMouse() { if (document.pointerLockElement) document.exitPointerLock(); }
+// 태블릿/폰: 왼쪽 = 조이스틱, 오른쪽 = 끌어서 둘러보기
+const IS_TOUCH = matchMedia('(pointer: coarse)').matches || Q.has('touch');
+const joy = { id: null, ox: 0, oy: 0, x: 0, y: 0 }, look = { id: null, x: 0, y: 0 };
+if (IS_TOUCH) document.body.classList.add('touch');
+canvas.addEventListener('touchstart', e => {
+  for (const t of e.changedTouches) {
+    if (t.clientX < innerWidth * 0.45 && joy.id == null) { joy.id = t.identifier; joy.ox = t.clientX; joy.oy = t.clientY; joy.x = joy.y = 0; showJoy(t.clientX, t.clientY, 0, 0); }
+    else if (look.id == null) { look.id = t.identifier; look.x = t.clientX; look.y = t.clientY; }
+  }
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === joy.id) {
+      let dx = t.clientX - joy.ox, dy = t.clientY - joy.oy; const L = Math.hypot(dx, dy), M = 55;
+      if (L > M) { dx *= M / L; dy *= M / L; }
+      joy.x = dx / M; joy.y = dy / M; showJoy(joy.ox, joy.oy, dx, dy);
+    } else if (t.identifier === look.id && canLook()) {
+      G.yaw -= (t.clientX - look.x) * 0.006; G.pitch = THREE.MathUtils.clamp(G.pitch - (t.clientY - look.y) * 0.006, -1.2, 1.0);
+      look.x = t.clientX; look.y = t.clientY;
+    }
+  }
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchend', e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === joy.id) { joy.id = null; joy.x = joy.y = 0; $('joy').style.display = 'none'; }
+    if (t.identifier === look.id) look.id = null;
+  }
+});
+function showJoy(x, y, dx, dy) { const j = $('joy'); j.style.display = 'block'; j.style.left = x + 'px'; j.style.top = y + 'px'; $('joy-knob').style.transform = `translate(${dx}px, ${dy}px)`; }
 $('act-btn').addEventListener('click', () => doInteract());
 
 // ══════════════ 이동 / 충돌 ══════════════
@@ -124,11 +185,16 @@ function collide(pos) {
 function moveToward(p, dt) {
   let dir = new THREE.Vector3();
   if (p === G.me && G.controlsOn && !G.busy) {
-    if (keys.KeyW || keys.ArrowUp) dir.z -= 1;
-    if (keys.KeyS || keys.ArrowDown) dir.z += 1;
-    if (keys.KeyA || keys.ArrowLeft) dir.x -= 1;
-    if (keys.KeyD || keys.ArrowRight) dir.x += 1;
-    if (dir.lengthSq() > 0) p.target = null;
+    // 1인칭: 바라보는 방향 기준으로 앞/뒤/옆 이동, 방향키 ←→는 고개 돌리기
+    let f = 0, r = 0;
+    if (keys.KeyW || keys.ArrowUp) f += 1;
+    if (keys.KeyS || keys.ArrowDown) f -= 1;
+    if (keys.KeyA) r -= 1;
+    if (keys.KeyD) r += 1;
+    f -= joy.y; r += joy.x;
+    const fx_ = -Math.sin(G.yaw), fz = -Math.cos(G.yaw);
+    dir.set(fx_ * f + -fz * r, 0, fz * f + fx_ * r);
+    if (dir.lengthSq() > 0.01) p.target = null; else dir.set(0, 0, 0);
   }
   if (dir.lengthSq() === 0 && p.target) {
     dir.subVectors(p.target, p.pos); dir.y = 0;
@@ -142,31 +208,37 @@ function moveToward(p, dt) {
     collide(p.pos);
     if (p.target && before.distanceTo(p.pos) < speedOf(p) * dt * 0.15) p.ai.stuck = (p.ai.stuck || 0) + dt; else p.ai.stuck = 0;
     p.facing = Math.atan2(dir.x, dir.z);
+    if (p === G.me && p.target) G.yaw += angDiff(Math.atan2(-dir.x, -dir.z), G.yaw) * 0.15; // 자동 이동 시 진행 방향 보기
   }
 }
+const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 function animateBall(p, t) {
-  p.group.position.set(p.pos.x, 0, p.pos.z);
+  p.group.position.set(p.pos.x, G.phase === 'meeting' ? 0.5 : 0, p.pos.z); // 회의 땐 의자 위
   const cur = p.group.rotation.y;
   let diff = p.facing - cur; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
   p.group.rotation.y = cur + diff * 0.25;
-  p.body.position.y = PLAYER_R + (p.moving ? Math.abs(Math.sin(t * 11 + p.id)) * 0.35 : Math.sin(t * 2 + p.id) * 0.04);
-  if (p.moving) p.body.rotation.x += 0.12; else p.body.rotation.x *= 0.9;
+  const hop = p.hopUntil && t < p.hopUntil ? Math.abs(Math.sin(t * 14)) * 0.6 : 0; // 말할 때 깡충
+  p.body.position.y = PLAYER_R + hop + (p.moving ? Math.abs(Math.sin(t * 11 + p.id)) * 0.35 : Math.sin(t * 2 + p.id) * 0.04);
+  p.body.scale.set(1, p.moving ? 1 - Math.abs(Math.cos(t * 11 + p.id)) * 0.08 : 1, 1); // 말랑말랑
+  // 눈 깜빡임
+  const blink = (t + p.blinkAt) % 3.6 < 0.12;
+  p.eyes.forEach(e => e.scale.y = blink ? 0.15 : 1);
 }
 
 // ══════════════ 가시성 ══════════════
 function refreshVisibility() {
   for (const p of G.players) {
     let vis;
-    if (G.phase === 'night') vis = p === G.me && G.nightActor != null;
-    else if (G.phase === 'meeting') vis = p.alive;
-    else vis = p.alive || p === G.me; // 유령은 자기 자신만 보임
+    if (p === G.me) vis = false; // 1인칭: 내 몸은 안 보임
+    else if (G.phase === 'night') vis = false;
+    else vis = p.alive;
     p.group.visible = vis;
     p.bodyMat.opacity = p.alive ? 1 : 0.4;
   }
   for (const p of G.players) {
     const lit = p.alive;
-    p.house.roofMat.color.set(lit ? 0x6a4c93 : 0x3a3a3a);
-    p.house.winMat.color.set(G.phase === 'night' ? (lit ? 0xffd166 : 0x111111) : (lit ? 0x88ccff : 0x333333));
+    p.house.roofMat.color.set(lit ? p.house.roofColor : 0x8d8d99);
+    p.house.winMat.color.set(G.phase === 'night' ? (lit ? 0xffd166 : 0x22222e) : (lit ? 0xbfe8ff : 0x77777f));
   }
 }
 
@@ -199,8 +271,8 @@ function renderMissionList() {
     me.missions.map(m => `<div class="ml-item ${m.done ? 'done' : ''}">${m.done ? '✅' : '⬜'} ${missionFor(world.stations[m.st]).title} <span style="color:var(--dim)">· ${world.stations[m.st].zoneName.split(' ').slice(1).join(' ')}</span></div>`).join('') +
     (fake ? '<div class="ml-note">병균은 미션 게이지를 올릴 수 없어요. 수상해 보이지 않게 연기하세요!</div>' : '') +
     (!me.alive ? '<div class="ml-note">👻 유령이 되었지만 미션은 계속 도울 수 있어요</div>' : '');
-  world.stations.forEach(s => { s.ring.material.opacity = 0; s.arrow.visible = false; });
-  for (const m of me.missions) if (!m.done) { const s = world.stations[m.st]; s.ring.material.opacity = .9; s.arrow.visible = true; }
+  world.stations.forEach(s => { s.ring.material.opacity = 0; s.arrow.visible = false; s.beam.visible = false; });
+  for (const m of me.missions) if (!m.done) { const s = world.stations[m.st]; s.ring.material.opacity = .9; s.arrow.visible = true; s.beam.visible = true; }
 }
 function showRoleCard(onClose) {
   const r = ROLES[G.me.role], bact = r.team === 'B';
@@ -225,6 +297,13 @@ function openModal(html) { $('modal-box').innerHTML = html; $('modal').classList
 function closeModal() { $('modal').classList.add('hidden'); }
 
 // ══════════════ 상호작용 ══════════════
+// 1인칭: 가까이 있고 + 대략 바라보고 있어야 행동 가능
+function facing(x, z, range) {
+  const me = G.me.pos, dx = x - me.x, dz = z - me.z, d = Math.hypot(dx, dz);
+  if (d > range) return false;
+  if (d < 1.7) return true;
+  return (-Math.sin(G.yaw) * dx + -Math.cos(G.yaw) * dz) / d > 0.4;
+}
 function findInteract() {
   const me = G.me;
   if (G.busy || !G.controlsOn) return null;
@@ -232,7 +311,7 @@ function findInteract() {
     for (const m of me.missions) {
       if (m.done) continue;
       const s = world.stations[m.st];
-      if (Math.hypot(s.x - me.pos.x, s.z - me.pos.z) < 3.0) return { kind: 'mission', m, s, label: '📋 ' + missionFor(s).title };
+      if (facing(s.x, s.z, 3.2)) return { kind: 'mission', m, s, label: '📋 ' + missionFor(s).title };
     }
   } else if (G.phase === 'night' && G.nightActor) {
     const a = G.nightActor;
@@ -240,7 +319,7 @@ function findInteract() {
       if (!p.alive || p === me) continue;
       if (a.role === 'bacteria' && p.role === 'bacteria') continue;
       const d = p.house.door;
-      if (Math.hypot(d.x - me.pos.x, d.z - me.pos.z) < 2.2) {
+      if (facing(d.x, d.z, 2.6)) {
         const verb = { bodyguard: '💪 문 앞 지키기', bacteria: '🦠 몰래 들어가기', police: '👁️ 들어가서 조사', doctor: '🛡️ 들어가서 치료' }[a.role];
         return { kind: 'door', target: p, label: `${verb} (${p.name}의 집)`, red: a.role === 'bacteria' };
       }
@@ -259,7 +338,7 @@ function updPrompt() {
 async function doInteract() {
   const it = G.interact; if (!it || G.busy) return;
   if (it.kind === 'mission') {
-    G.busy = true; G.me.target = null;
+    G.busy = true; G.me.target = null; releaseMouse();
     $('modal').classList.remove('hidden');
     const ok = await runMission($('modal-box'), it.s, { slow: activeDebuffs(G.players).slowMission, fake: G.me.role === 'bacteria' });
     closeModal(); G.busy = false;
@@ -323,10 +402,8 @@ function botNightChoice(role, actor) {
 async function dayPhase() {
   G.phase = 'day';
   setPhaseChip(`☀️ ${G.day}일차 낮 · 미션`);
-  scene.background.copy(DAY_BG); scene.fog.color.copy(DAY_BG);
-  hemi.intensity = 1.6; sun.intensity = 1.6; myLight.intensity = 0;
+  setEnv('day'); flash.intensity = 0;
   const d = activeDebuffs(G.players);
-  scene.fog.near = d.lowVision ? 6 : 60; scene.fog.far = d.lowVision ? 22 : 140;
   if (d.puddles && world.puddles.length === 0) {
     for (let i = 0; i < 12; i++) { const a = Math.random() * Math.PI * 2, r = 10 + Math.random() * 30; world.puddles.push(makePuddle(scene, Math.cos(a) * r, Math.sin(a) * r)); }
   }
@@ -336,7 +413,7 @@ async function dayPhase() {
     p.missions = picks.map(st => ({ st, done: false }));
     if (p.isBot) botDayStart(p);
   }
-  G.players.forEach(p => { p.pos.copy(p.house.door); p.target = null; });
+  G.players.forEach(placeAtHouse);
   refreshVisibility(); renderMissionList(); updDebuffs(); updGauge();
   G.controlsOn = true;
   toast(`☀️ ${G.day}일차 낮<br><span style="font-size:1rem">미션을 수행하세요! 낮에는 아무도 공격할 수 없어요</span>`, '', 2600);
@@ -346,8 +423,8 @@ async function dayPhase() {
     if (G.missionDone >= G.missionTarget) break;
   }
   if (G.busy) { closeModal(); G.busy = false; }
-  G.controlsOn = false; G.me.target = null;
-  world.stations.forEach(s => { s.ring.material.opacity = 0; s.arrow.visible = false; });
+  G.controlsOn = false; G.me.target = null; releaseMouse();
+  world.stations.forEach(s => { s.ring.material.opacity = 0; s.arrow.visible = false; s.beam.visible = false; });
   $('mission-list').innerHTML = ''; $('debuffs').innerHTML = '';
   return checkWin(G.players, G.missionDone / G.missionTarget);
 }
@@ -369,9 +446,8 @@ async function nightPhase() {
   setPhaseChip(`🌙 ${G.day}일차 밤`);
   G.na = { guard: null, attack: null, attackBlocked: false, investigate: null, heal: null };
   G.players.forEach(placeAtHouse);
-  world.houses.forEach(h => h.shield.visible = false);
-  scene.background.copy(NIGHT_BG); scene.fog.color.copy(NIGHT_BG); scene.fog.near = 14; scene.fog.far = 48;
-  hemi.intensity = 0.35; sun.intensity = 0.15; myLight.intensity = 0;
+  world.houses.forEach(h => { h.shield.visible = false; h.doorTarget = 0; });
+  setEnv('night');
   refreshVisibility();
   cover(true, { ico: '🌙', title: '밤이 되었습니다', sub: '모두 자기 집으로 돌아갔습니다.\n눈을 감으세요...' });
   await sleep(FAST ? 1200 : 2500);
@@ -421,7 +497,7 @@ async function myNightTurn(role, call) {
   cover(true, { ico: call.icon, title: `${call.name}, 눈을 뜨세요`, sub: call.act });
   await sleep(FAST ? 700 : 1600);
   cover(false);
-  myLight.intensity = 3;
+  flash.intensity = 8;
   setPhaseChip(`🌙 ${call.icon} 나의 차례`);
   const targetId = await new Promise(res => {
     G.nightActor = { role, resolve: res };
@@ -433,8 +509,21 @@ async function myNightTurn(role, call) {
     const chk = setInterval(() => { if (timeLeft() <= 0) { clearInterval(chk); res(null); } }, 200);
     G.nightActor.cancel = () => clearInterval(chk);
   });
-  G.nightActor.cancel(); G.nightActor = null; G.controlsOn = false; me.target = null;
+  G.nightActor.cancel(); G.nightActor = null; G.controlsOn = false; me.target = null; releaseMouse();
   updPrompt();
+  if (targetId != null) {
+    const h = G.players[targetId].house, hc = new THREE.Vector3(h.x, 0, h.z);
+    const at = h.door.clone().lerp(hc, 0.35);
+    // 한 걸음 물러나서 문을 바라봄 (연출이 잘 보이게)
+    const outDir = h.door.clone().sub(hc).normalize();
+    me.pos.copy(h.door).addScaledVector(outDir, 2.6);
+    G.yaw = Math.atan2(outDir.x, outDir.z); G.pitch = 0.05;
+    const blocked = role === 'bacteria' && G.na.guard === targetId;
+    if (!blocked && role !== 'bodyguard') h.doorTarget = 1; // 집에 들어가는 역할만 문이 열림 (보디가드는 밖에서 지킴)
+    fx.burst(blocked ? 'guard' : { bodyguard: 'guard', bacteria: 'smoke', police: 'scan', doctor: 'heal' }[role], at.setY(1.0), blocked ? 14 : 22);
+    if (blocked) fx.burst('block', at, 0);
+    setTimeout(() => { h.doorTarget = 0; }, 1800);
+  }
   const tName = targetId != null ? G.players[targetId].name : null;
   if (targetId == null) {
     toast('⏰ 시간이 지나 아무 행동도 하지 못했습니다', 'bad', 2000);
@@ -458,7 +547,7 @@ async function myNightTurn(role, call) {
     toast(`🛡️ ${josa(tName, '을', '를')} 치료했습니다`, 'good', 2000);
   }
   await sleep(2400);
-  myLight.intensity = 0;
+  flash.intensity = 0;
   me.pos.copy(me.house.door);
   refreshVisibility();
 }
@@ -470,6 +559,7 @@ const CHAT_GENERIC = [
   '{name}, 아까 어디 있었어?', '미션 게이지 빨리 채우자!',
 ];
 function chat(who, text) {
+  if (who && who !== G.me) { G.speaker = who; who.hopUntil = clock.elapsedTime + 0.8; } // 말하는 사람 쪽을 봄
   const el = $('mt-chat'), d = document.createElement('div');
   d.className = 'msg' + (who ? '' : ' sys');
   d.innerHTML = who ? `<b style="color:${CSS(who.color)}">${who.name}</b>${text}` : text;
@@ -520,11 +610,10 @@ function renderMeetingPlayers(voteMode, onPick, sel) {
 async function meetingPhase() {
   G.phase = 'meeting';
   setPhaseChip(`🌅 ${G.day}일차 아침 회의`);
-  scene.background.copy(DAY_BG); scene.fog.color.copy(DAY_BG); scene.fog.near = 60; scene.fog.far = 140;
-  hemi.intensity = 1.6; sun.intensity = 1.6;
-  // 원탁 둘레에 앉기
-  const al = alive();
-  al.forEach((p, i) => { const a = i / al.length * Math.PI * 2; p.pos.set(Math.cos(a) * 5.6, 0, Math.sin(a) * 5.6); p.target = null; p.facing = Math.atan2(-p.pos.x, -p.pos.z); });
+  setEnv('meeting'); flash.intensity = 0; releaseMouse();
+  // 원탁 둘레 자기 의자에 앉기 (1인칭: 내 자리에서 테이블을 바라봄)
+  G.players.forEach(p => { const a = p.id / G.players.length * Math.PI * 2; p.pos.set(Math.cos(a) * 5.6, 0, Math.sin(a) * 5.6); p.target = null; p.facing = Math.atan2(-p.pos.x, -p.pos.z); });
+  G.yaw = Math.atan2(G.me.pos.x, G.me.pos.z); G.pitch = -0.2; G.speaker = null;
 
   // 밤 결과 처리
   const res = resolveNight(G.players, G.na);
@@ -659,41 +748,71 @@ async function gameLoop() {
   }
 }
 
-// 카메라와 내 캐릭터 사이를 가리는 집은 반투명하게
-function fadeOccluders() {
-  const me = G.me.pos, follow = G.phase !== 'meeting';
-  for (const h of world.houses) {
-    const block = follow && h.z > me.z - 1 && h.z - me.z < 11 && Math.abs(h.x - me.x) < 4.5;
-    const target = block ? 0.25 : 1;
-    if (h._op === target) continue;
-    h._op = target;
-    h.group.traverse(o => { if (o.isMesh && o !== h.shield) { o.material.transparent = target < 1; o.material.opacity = target; o.material.depthWrite = target === 1; o.material.needsUpdate = true; } });
+// ══════════════ 미니맵 ══════════════
+const mm = $('minimap'), mctx = mm.getContext('2d');
+function drawMinimap() {
+  const W = mm.width, c = W / 2, k = (W / 2 - 6) / (MAP_RADIUS + 4);
+  mctx.clearRect(0, 0, W, W);
+  const night = G.phase === 'night';
+  mctx.fillStyle = night ? 'rgba(30,26,70,.85)' : 'rgba(255,210,222,.92)';
+  mctx.beginPath(); mctx.arc(c, c, W / 2 - 2, 0, 7); mctx.fill();
+  mctx.lineWidth = 3; mctx.strokeStyle = '#ff6f91'; mctx.stroke();
+  const X = x => c + x * k, Z = z => c + z * k;
+  for (const z of world.zones) { mctx.fillStyle = '#' + z.color.toString(16).padStart(6, '0'); mctx.beginPath(); mctx.arc(X(z.x), Z(z.z), 8 * k, 0, 7); mctx.fill(); mctx.font = `${Math.round(13 * W / 180)}px sans-serif`; mctx.textAlign = 'center'; mctx.textBaseline = 'middle'; mctx.fillText(z.icon, X(z.x), Z(z.z)); }
+  mctx.fillStyle = '#ff3366'; mctx.beginPath(); mctx.arc(c, c, 9 * k, 0, 7); mctx.fill();
+  for (const p of G.players) {
+    const h = p.house; mctx.fillStyle = p.alive ? CSS(h.roofColor) : '#888';
+    mctx.fillRect(X(h.x) - 2.4 * k * 1.6, Z(h.z) - 2.4 * k * 1.6, 4.8 * k * 1.6, 4.8 * k * 1.6);
   }
+  if (G.phase === 'day') for (const m of G.me.missions) if (!m.done) {
+    const s = world.stations[m.st], pulse = 3 + Math.abs(Math.sin(clock.elapsedTime * 4)) * 3;
+    mctx.fillStyle = '#ffd23f'; mctx.strokeStyle = '#5a2a45'; mctx.lineWidth = 1.5;
+    mctx.beginPath(); mctx.arc(X(s.x), Z(s.z), pulse, 0, 7); mctx.fill(); mctx.stroke();
+  }
+  // 나 (화살표)
+  const mx = X(G.me.pos.x), mz = Z(G.me.pos.z);
+  mctx.save(); mctx.translate(mx, mz); mctx.rotate(-G.yaw);
+  mctx.fillStyle = '#fff'; mctx.strokeStyle = '#3a86ff'; mctx.lineWidth = 2.5;
+  mctx.beginPath(); mctx.moveTo(0, -8); mctx.lineTo(6, 6); mctx.lineTo(0, 3); mctx.lineTo(-6, 6); mctx.closePath(); mctx.fill(); mctx.stroke();
+  mctx.restore();
 }
+
 const clock = new THREE.Clock();
-const camTarget = new THREE.Vector3();
+let mmTick = 0;
 function frame() {
   const dt = Math.min(0.05, clock.getDelta()), t = clock.elapsedTime;
+  world.update(t, dt); fx.update(dt); updEnv(dt);
   if (G.me) {
     if (G.phase === 'day') for (const p of G.players) { if (p.isBot && p.alive) botDayUpdate(p, dt); }
+    // 방향키 ←→ 로 고개 돌리기
+    if (canLook()) { if (keys.ArrowLeft) G.yaw += dt * 2.2; if (keys.ArrowRight) G.yaw -= dt * 2.2; }
     for (const p of G.players) {
       if (p === G.me) { if (G.phase === 'day' || (G.phase === 'night' && G.nightActor)) moveToward(p, dt); else p.moving = false; }
       else if (G.phase === 'day' && p.alive) moveToward(p, dt); else p.moving = false;
+      if (G.phase === 'meeting' && p.alive) p.facing = Math.atan2(-p.pos.x, -p.pos.z);
       animateBall(p, t);
     }
     updPrompt();
-    // 카메라
-    if (G.phase === 'meeting') camTarget.set(0, 0, 0);
-    else camTarget.copy(G.me.pos);
-    const off = G.phase === 'meeting' ? new THREE.Vector3(0, 24, 20) : new THREE.Vector3(0, 19, 15);
-    camera.position.lerp(camTarget.clone().add(off), 0.08);
-    camera.lookAt(camTarget.x, 0, camTarget.z - 1);
-    myLight.position.set(G.me.pos.x, 4, G.me.pos.z);
-    fadeOccluders();
-    world.heart.rotation.y += dt; world.heart.scale.setScalar(1 + Math.abs(Math.sin(t * 3)) * 0.08);
-    world.stations.forEach(s => { if (s.arrow.visible) s.arrow.position.y = 3.2 + Math.sin(t * 4) * 0.3; });
+    // ── 1인칭 카메라 ──
+    if (G.phase === 'meeting' && !G.me.alive) {
+      camera.position.set(0, 16, 14); camera.rotation.set(-0.85, 0, 0); // 유령: 위에서 관전
+    } else {
+      if (G.phase === 'meeting' && G.speaker && G.speaker.alive && document.pointerLockElement !== canvas && look.id == null) {
+        const sp = G.speaker.pos, want = Math.atan2(-(sp.x - G.me.pos.x), -(sp.z - G.me.pos.z));
+        G.yaw += angDiff(want, G.yaw) * Math.min(1, dt * 2.5);
+      }
+      const bob = G.me.moving ? Math.sin(t * 10) * 0.06 : 0;
+      camera.position.set(G.me.pos.x, EYE + bob + (G.phase === 'meeting' ? 1.1 : 0), G.me.pos.z);
+      camera.rotation.set(G.pitch, G.yaw, 0);
+    }
+    $('crosshair').classList.toggle('hidden', !(G.controlsOn && !G.busy));
+    mm.style.display = G.phase === 'meeting' ? 'none' : '';
+    if ((mmTick += dt) > 0.1) { mmTick = 0; drawMinimap(); }
     if (G.timerEl) G.timerEl.textContent = fmt(timeLeft());
     if (G.phase === 'night' && G.nightActor) $('hud-timer').textContent = fmt(timeLeft());
+  } else {
+    // 시작 화면: 맵 위를 천천히 도는 카메라
+    camera.position.set(Math.cos(t * 0.1) * 30, 14, Math.sin(t * 0.1) * 30); camera.lookAt(0, 2, 0);
   }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

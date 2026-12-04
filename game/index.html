@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>🦠 우리 몸 마피아 3D (시제품)</title>
+<title>🦠 우리 몸 마피아 3D</title>
 <link rel="stylesheet" href="style.css">
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
 </head>
@@ -27,6 +27,14 @@
 
 <!-- 내 미션 목록 -->
 <div id="mission-list"></div>
+
+<!-- 미니맵 -->
+<canvas id="minimap" width="180" height="180"></canvas>
+
+<!-- 조준점 / 둘러보기 안내 / 조이스틱 -->
+<div id="crosshair" class="hidden"></div>
+<div id="look-hint">🖱️ 화면을 클릭하면 마우스로 둘러볼 수 있어요 (Esc: 해제)</div>
+<div id="joy"><div id="joy-knob"></div></div>
 
 <!-- 디버프 표시 -->
 <div id="debuffs"></div>
@@ -68,7 +76,7 @@
   </div>
 </div>
 
-<div id="help">이동: WASD/방향키 또는 땅 클릭 · 행동: E / 스페이스</div>
+<div id="help">이동: WASD · 둘러보기: 마우스 또는 ←→ · 행동: E / 스페이스</div>
 
 <script type="module" src="js/main.js"></script>
 </body>
