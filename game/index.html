@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>🦠 우리 몸 마피아 3D (시제품)</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<!-- 상단 HUD -->
+<div id="hud">
+  <div class="hud-left">
+    <span class="chip" id="hud-phase">☀️ 1일차 낮</span>
+    <span class="chip timer" id="hud-timer">0:00</span>
+  </div>
+  <div class="hud-center" id="hud-gauge-wrap">
+    <div class="gauge-label">🫀 몸 팀 미션 <span id="hud-gauge-txt">0%</span></div>
+    <div class="gauge"><div class="gauge-fill" id="hud-gauge"></div></div>
+  </div>
+  <div class="hud-right">
+    <button class="chip role-chip" id="hud-role">내 역할</button>
+  </div>
+</div>
+
+<!-- 내 미션 목록 -->
+<div id="mission-list"></div>
+
+<!-- 디버프 표시 -->
+<div id="debuffs"></div>
+
+<!-- 상호작용 안내 + 버튼 -->
+<div id="prompt"></div>
+<button id="act-btn">행동</button>
+
+<!-- 중앙 토스트 -->
+<div id="toast"></div>
+
+<!-- 밤 암전 화면 -->
+<div id="night-cover">
+  <div class="nc-ico" id="nc-ico">🌙</div>
+  <div class="nc-title" id="nc-title">밤이 되었습니다</div>
+  <div class="nc-sub" id="nc-sub">모두 눈을 감으세요</div>
+  <div class="nc-timer" id="nc-timer"></div>
+  <div class="nc-choices" id="nc-choices"></div>
+</div>
+
+<!-- 범용 모달 -->
+<div id="modal" class="hidden"><div class="modal-box" id="modal-box"></div></div>
+
+<!-- 회의 패널 -->
+<div id="meeting" class="hidden">
+  <div class="mt-left">
+    <div class="mt-head"><span id="mt-title">🌅 아침 회의</span><span class="chip timer" id="mt-timer">0:00</span></div>
+    <div id="mt-ann"></div>
+    <div id="mt-chat"></div>
+    <form id="mt-form" autocomplete="off">
+      <input id="mt-input" placeholder="채팅 입력 (교실에서 말로 해도 돼요)" maxlength="80">
+      <button type="submit">보내기</button>
+    </form>
+  </div>
+  <div class="mt-right">
+    <div class="mt-sub" id="mt-vote-head">생존자</div>
+    <div id="mt-players"></div>
+    <button id="mt-vote-btn" class="btn-p">🗳️ 바로 투표하기</button>
+  </div>
+</div>
+
+<div id="help">이동: WASD/방향키 또는 땅 클릭 · 행동: E / 스페이스</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
