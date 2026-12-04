@@ -13,7 +13,7 @@ const Q = new URLSearchParams(location.search);
 const FAST = Q.has('fast');
 const S = { ...DEFAULT_SETTINGS, bacteriaCount: +(Q.get('bact') || 1) };
 if (FAST) Object.assign(S, { dayTime: 25, meetingTime: 25, nightTurnTime: 12 });
-const ROLE_IMG = r => `../assets/roles/${r}.jpg`;
+const ROLE_IMG = r => `assets/roles/${r}.jpg`;
 
 const NAMES = ['나', '민준', '서연', '도윤', '하은', '지호', '수아', '예준'];
 const COLORS = [0x3a86ff, 0xff006e, 0xffbe0b, 0x8338ec, 0x06d6a0, 0xfb5607, 0x8ecae6, 0xa7c957];
@@ -126,10 +126,16 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { keys[e.code] = false; });
 const canLook = () => (G.controlsOn && !G.busy) || (G.phase === 'meeting' && $('modal').classList.contains('hidden'));
 // PC: 화면 클릭 → 마우스로 둘러보기 (Esc로 해제)
-canvas.addEventListener('click', () => { if (G.controlsOn && !G.busy && !IS_TOUCH && canvas.requestPointerLock) canvas.requestPointerLock(); });
+canvas.addEventListener('click', () => {
+  if (!(G.controlsOn && !G.busy && !IS_TOUCH && canvas.requestPointerLock) || G.noLock) return;
+  try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => { G.noLock = true; }); } catch (e) { G.noLock = true; }
+});
 document.addEventListener('mousemove', e => {
-  if (document.pointerLockElement !== canvas) return;
-  G.yaw -= e.movementX * 0.0024; G.pitch = THREE.MathUtils.clamp(G.pitch - e.movementY * 0.0024, -1.2, 1.0);
+  if (document.pointerLockElement === canvas) {
+    G.yaw -= e.movementX * 0.0024; G.pitch = THREE.MathUtils.clamp(G.pitch - e.movementY * 0.0024, -1.2, 1.0);
+  } else if (e.buttons === 1 && e.target === canvas && canLook() && !IS_TOUCH) { // 마우스 고정이 안 될 때: 끌어서 둘러보기
+    G.yaw -= e.movementX * 0.005; G.pitch = THREE.MathUtils.clamp(G.pitch - e.movementY * 0.005, -1.2, 1.0);
+  }
 });
 document.addEventListener('pointerlockchange', () => $('look-hint').classList.toggle('hidden', document.pointerLockElement === canvas || IS_TOUCH));
 function releaseMouse() { if (document.pointerLockElement) document.exitPointerLock(); }

@@ -37,7 +37,7 @@
 - 전적: `window.storage`(Claude 아티팩트 저장소)에 최근 30게임 저장
 
 ### 1-4. 그림 자산
-- 8장 모두 1200×1800 JPG, 원본 HTML 안에 base64로 들어 있던 것을 추출함 → `assets/roles/*.jpg`
+- 8장 모두 1200×1800 JPG, 원본 HTML 안에 base64로 들어 있던 것을 추출함 → `game/assets/roles/*.jpg`
 - 모아 보기: `docs/role_sheet.jpg`
 - **모든 캐릭터가 팔다리 없는 "공" 모양** → 3D로 옮기기 쉬움 (구체 + 얼굴 + 소품, 걷기 애니메이션 대신 통통 튀기/굴러가기)
 - 배경 그림이 각 기관의 "방" 분위기를 이미 보여줌 → 맵 디자인 레퍼런스로 활용 가능
@@ -186,6 +186,6 @@
 ---
 
 ## 부록: 준비된 파일
-- `assets/roles/{bacteria,police,doctor,bodyguard,excretory,digestive,circulatory,respiratory}.jpg` — 원본 일러스트 추출본
+- `game/assets/roles/{bacteria,police,doctor,bodyguard,excretory,digestive,circulatory,respiratory}.jpg` — 원본 일러스트 추출본
 - `docs/role_sheet.jpg` — 8종 한눈에 보기
 - `index.html` — 기존 프로그램 (수정 없음)
