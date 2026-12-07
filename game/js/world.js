@@ -2,13 +2,14 @@
 //  3D 월드 (밝고 귀여운 만화풍): 인체 맵, 집, 미션 스테이션, 공 캐릭터
 // ══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
+import { grassTexture, cobbleTexture, makeFountain, makeStump, makeZoneBuilding, makeLamp, makeTree, makePine, makeBush, makeFlowers, makeClouds, fence } from './village.js';
 
 export const MAP_RADIUS = 76;
 export const HOUSE_RING = 26;
 export const ZONE_RING = 57;
 const ZONE_R = 10; // 기관 구역 바닥 반지름
 export const PLAYER_R = 0.8;
-const OUTLINE = 0x5a2a45;
+const OUTLINE = 0x4a3530;
 
 const toonGrad = (() => {
   const d = new Uint8Array([120, 200, 255]);
@@ -70,7 +71,7 @@ function makeSky() {
     side: THREE.BackSide, depthWrite: false, fog: false,
     uniforms: {
       night: { value: 0 },
-      dTop: { value: new THREE.Color(0xff9ec4) }, dBot: { value: new THREE.Color(0xfff1f6) },
+      dTop: { value: new THREE.Color(0x5bb8ff) }, dBot: { value: new THREE.Color(0xe6f6ff) },
       nTop: { value: new THREE.Color(0x0e1440) }, nBot: { value: new THREE.Color(0x3c2a6e) },
     },
     vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
@@ -90,22 +91,8 @@ function makeStars() {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   return new THREE.Points(g, new THREE.PointsMaterial({ color: 0xfff6c8, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, fog: false }));
 }
-function groundTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 256;
-  const x = c.getContext('2d');
-  x.fillStyle = '#f7b9c4'; x.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 14; i++) {
-    const cx = Math.random() * 256, cy = Math.random() * 256, r = 10 + Math.random() * 22;
-    x.fillStyle = 'rgba(255,225,232,.75)'; x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fill();
-    x.fillStyle = 'rgba(240,150,170,.5)'; x.beginPath(); x.arc(cx + r * .2, cy - r * .1, r * .3, 0, 7); x.fill();
-  }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(10, 10);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
 export function buildWorld(scene, playerColors) {
-  const world = { houses: [], stations: [], zones: [], puddles: [], colliders: [], anims: [], repairs: {}, night: 0 };
+  const world = { houses: [], stations: [], zones: [], puddles: [], colliders: [], anims: [], repairs: {}, lampMats: [], night: 0 };
   const add = (m, parent = scene) => { parent.add(m); return m; };
 
   // 하늘, 별
@@ -115,16 +102,21 @@ export function buildWorld(scene, playerColors) {
   moon.position.set(-120, 110, -160);
 
   // 바닥
-  const ground = add(new THREE.Mesh(new THREE.CircleGeometry(MAP_RADIUS + 8, 80), toon(0xffffff, { map: groundTexture() })));
+  const ground = add(new THREE.Mesh(new THREE.CircleGeometry(MAP_RADIUS + 40, 80), toon(0xffffff, { map: grassTexture() })));
   ground.rotation.x = -Math.PI / 2; ground.name = 'ground';
   world.ground = ground;
 
-  // 몸 경계: 말랑한 분홍 벽
-  const wall = add(new THREE.Mesh(new THREE.TorusGeometry(MAP_RADIUS + 4, 3.5, 14, 90), toon(0xff8fab)));
-  wall.rotation.x = Math.PI / 2; wall.position.y = 1.2;
+  // 마을 경계: 둥근 산울타리 + 바깥 소나무 숲
+  const wall = add(new THREE.Mesh(new THREE.TorusGeometry(MAP_RADIUS + 4, 3.2, 14, 120), toon(0x5aa84f)));
+  wall.rotation.x = Math.PI / 2; wall.position.y = 0.9; wall.scale.z = 0.8;
+  for (let i = 0; i < 110; i++) {
+    const a = i / 110 * Math.PI * 2 + Math.random() * 0.03, r = MAP_RADIUS + 9 + Math.random() * 16;
+    const pine = makePine(); pine.position.set(Math.cos(a) * r, 0, Math.sin(a) * r); pine.scale.setScalar(1.4 + Math.random() * 1.4); scene.add(pine);
+  }
 
   // 길: 회의실 → 각 구역 (1인칭에서 길 찾기 쉽게)
-  const pathMat = toon(0xfff3f6);
+  const pathMat = toon(0xead6aa);
+  const edgeGeo = new THREE.DodecahedronGeometry(0.32, 0), edgeMat = toon(0xc9c1b3);
   for (const z of ZONES) {
     const a = THREE.MathUtils.degToRad(z.angle);
     const len = ZONE_RING - ZONE_R - 8.5 + 0.5;
@@ -132,13 +124,17 @@ export function buildWorld(scene, playerColors) {
     p.rotation.x = -Math.PI / 2; p.rotation.z = -a - Math.PI / 2;
     const mid = 8.5 + len / 2;
     p.position.set(Math.cos(a) * mid, 0.015, Math.sin(a) * mid);
-    // 길가 점선 (혈관 무늬)
+    // 길가 돌 + 가로등
     for (let d = 11; d < ZONE_RING - ZONE_R; d += 2.6) {
       for (const s of [-1, 1]) {
-        const dot = add(new THREE.Mesh(new THREE.CircleGeometry(0.28, 10), toon(0xff6f91)));
-        dot.rotation.x = -Math.PI / 2;
-        dot.position.set(Math.cos(a) * d - Math.sin(a) * 2.1 * s, 0.02, Math.sin(a) * d + Math.cos(a) * 2.1 * s);
+        const st = add(new THREE.Mesh(edgeGeo, edgeMat)); st.scale.y = 0.45; st.rotation.y = d;
+        st.position.set(Math.cos(a) * d - Math.sin(a) * 1.95 * s, 0.08, Math.sin(a) * d + Math.cos(a) * 1.95 * s);
       }
+    }
+    for (let d = 14, k = 0; d < ZONE_RING - ZONE_R - 2; d += 10, k++) {
+      const s = k % 2 ? 1 : -1, x = Math.cos(a) * d - Math.sin(a) * 2.9 * s, zz = Math.sin(a) * d + Math.cos(a) * 2.9 * s;
+      const lamp = makeLamp(world); lamp.position.set(x, 0, zz); scene.add(lamp);
+      world.colliders.push({ x, z: zz, r: 0.35 });
     }
   }
   // 기관 구역을 잇는 바깥 둘레길
@@ -148,33 +144,37 @@ export function buildWorld(scene, playerColors) {
   const ringPath = add(new THREE.Mesh(new THREE.RingGeometry(HOUSE_RING - 5.6, HOUSE_RING - 3.0, 80), pathMat));
   ringPath.rotation.x = -Math.PI / 2; ringPath.position.y = 0.012;
 
-  // ── 중앙: 심장 회의실 ──
-  const plaza = add(new THREE.Mesh(new THREE.CircleGeometry(9, 56), toon(0xff9fb5)));
+  // ── 중앙: 심장 분수 광장 (회의실) ──
+  const cob = cobbleTexture(); cob.repeat.set(9, 9);
+  const plaza = add(new THREE.Mesh(new THREE.CircleGeometry(9.5, 56), toon(0xffffff, { map: cob })));
   plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.02;
-  const plazaRim = add(new THREE.Mesh(new THREE.RingGeometry(8.6, 9.2, 56), toon(0xffffff)));
+  const plazaRim = add(new THREE.Mesh(new THREE.RingGeometry(9.2, 9.9, 56), toon(0xb9ae9c)));
   plazaRim.rotation.x = -Math.PI / 2; plazaRim.position.y = 0.025;
-  const table = add(outline(new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.6, 0.5, 48), toon(0xffffff)), 1.03));
-  table.position.y = 0.75;
-  const leg = add(new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.0, 0.6, 20), toon(0xff6f91))); leg.position.y = 0.3;
-  for (let i = 0; i < playerColors.length; i++) { // 버섯 의자
+  makeFountain(world, scene);
+  for (let i = 0; i < playerColors.length; i++) { // 그루터기 의자 (플레이어 색 방석)
     const a = i / playerColors.length * Math.PI * 2;
-    const st = add(outline(new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.55, 0.5, 18), toon(playerColors[i])), 1.05));
-    st.position.set(Math.cos(a) * 5.6, 0.25, Math.sin(a) * 5.6);
+    const st = makeStump(playerColors[i]); st.position.set(Math.cos(a) * 5.6, 0, Math.sin(a) * 5.6); scene.add(st);
   }
-  const heart = add(outline(makeHeart(), 1.05)); heart.position.set(0, 4.4, 0);
+  const heart = add(outline(makeHeart(), 1.05)); heart.position.set(0, 4.2, 0);
   world.heart = heart;
-  const pl = add(makeLabel('💓 심장 · 회의실', { size: 1.4, bg: 'rgba(255,80,130,.85)' })); pl.position.set(0, 6.2, 0);
+  const pl = add(makeLabel('💓 심장 분수 광장 · 회의실', { size: 1.3, bg: 'rgba(230,70,110,.9)' })); pl.position.set(0, 6.2, 0);
+  for (let i = 0; i < 6; i++) { // 광장 가로등
+    const a = i / 6 * Math.PI * 2; const lamp = makeLamp(world); // 길과 길 사이
+    lamp.position.set(Math.cos(a) * 8.6, 0, Math.sin(a) * 8.6); scene.add(lamp); world.colliders.push({ x: lamp.position.x, z: lamp.position.z, r: 0.35 });
+  }
   world.colliders.push({ x: 0, z: 0, r: 3.9 });
 
   // ── 기관 구역 + 미션 스테이션 ──
   for (const z of ZONES) {
     const a = THREE.MathUtils.degToRad(z.angle);
     const cx = Math.cos(a) * ZONE_RING, cz = Math.sin(a) * ZONE_RING;
-    const floor = add(new THREE.Mesh(new THREE.CircleGeometry(ZONE_R, 48), toon(z.color)));
+    const zc = cobbleTexture('#f1ebdd', '#ddd3c0'); zc.repeat.set(8, 8);
+    const floor = add(new THREE.Mesh(new THREE.CircleGeometry(ZONE_R, 48), toon(0xffffff, { map: zc })));
     floor.rotation.x = -Math.PI / 2; floor.position.set(cx, 0.03, cz);
-    const rim = add(new THREE.Mesh(new THREE.RingGeometry(ZONE_R - 0.4, ZONE_R + 0.2, 48), toon(0xffffff)));
+    const rim = add(new THREE.Mesh(new THREE.RingGeometry(ZONE_R - 0.7, ZONE_R + 0.2, 48), toon(z.color)));
     rim.rotation.x = -Math.PI / 2; rim.position.set(cx, 0.035, cz);
-    const lab = add(makeLabel(z.name, { size: 2.0 })); lab.position.set(cx, 8.4, cz);
+    const lab = add(makeLabel(z.name, { size: 2.0, bg: 'rgba(90,60,40,.75)' })); lab.position.set(cx, 11.5, cz);
+    makeZoneBuilding(world, scene, z.id, cx, cz, a);
     // 배달 목적지 표시 (구역 가운데, 초록 빛기둥 + 상자)
     const dBeam = add(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 30, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0x5cff9d, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, fog: false })));
     dBeam.position.set(cx, 15, cz); dBeam.visible = false;
@@ -212,25 +212,38 @@ export function buildWorld(scene, playerColors) {
     const a = (i / n) * Math.PI * 2 + Math.PI / n;
     const hx = Math.cos(a) * HOUSE_RING, hz = Math.sin(a) * HOUSE_RING;
     const g = new THREE.Group();
-    const wallMat = toon(0xfff6ea);
+    const wallMat = toon(0xfff1d6);
     const body = outline(new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.2, 4.2), wallMat), 1.03);
     body.position.y = 1.6; g.add(body);
+    const timber = toon(0x8b5a3c); // 나무 기둥 · 띠
+    for (const sx of [-2.08, 2.08]) for (const sz of [-2.08, 2.08]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.28, 3.2, 0.28), timber); p.position.set(sx, 1.6, sz); g.add(p); }
+    const band = new THREE.Mesh(new THREE.BoxGeometry(4.3, 0.22, 4.3), timber); band.position.y = 3.15; g.add(band);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.4, 4.4), toon(0xc9c1b3)); base.position.y = 0.2; g.add(base);
+    // 앞마당 울타리 (문 앞은 비움)
+    for (const sx of [-1, 1]) { const f = fence(1.8); f.position.set(sx > 0 ? 1.5 : -3.3, 0, 3.15); g.add(f); }
+    const step = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.16, 0.8), toon(0xc9c1b3)); step.position.set(0, 0.08, 2.5); g.add(step);
     const roofMat = toon(playerColors[i]);
     const roof = outline(new THREE.Mesh(new THREE.ConeGeometry(3.6, 2.6, 4), roofMat), 1.04);
     roof.position.y = 4.5; roof.rotation.y = Math.PI / 4; g.add(roof);
-    const chim = outline(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 1.4, 12), toon(0xffffff)));
+    const chim = outline(new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.4, 0.7), toon(0xc0614a)));
     chim.position.set(1.1, 5.0, -0.8); g.add(chim);
     // 문 (경첩 기준으로 열림)
     const doorPivot = new THREE.Group(); doorPivot.position.set(-0.7, 0, 2.12); g.add(doorPivot);
     const door = outline(new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 0.16), toon(0xc98b5a)), 1.04);
     door.position.set(0.7, 1.1, 0); doorPivot.add(door);
     const knob = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), toon(0xffd23f)); knob.position.set(1.2, 1.1, 0.12); doorPivot.add(knob);
-    // 동그란 창문 (밤엔 불빛)
+    // 창문 + 덧문 (밤엔 불빛)
     const winMat = new THREE.MeshBasicMaterial({ color: 0xbfe8ff });
     for (const sx of [-1.35, 1.35]) {
-      const w = outline(new THREE.Mesh(new THREE.CircleGeometry(0.45, 20), winMat), 1.2);
+      const w = outline(new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.85), winMat), 1.18);
       w.position.set(sx, 2.1, 2.11); g.add(w);
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.07, 0.03), timber); cross.position.set(sx, 2.1, 2.13); g.add(cross);
+      const cross2 = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.85, 0.03), timber); cross2.position.set(sx, 2.1, 2.13); g.add(cross2);
+      const shutterMat = toon(playerColors[i]);
+      for (const ss of [-1, 1]) { const sh = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.9, 0.06), shutterMat); sh.position.set(sx + ss * 0.62, 2.1, 2.13); g.add(sh); }
     }
+    // 집 옆 가로등
+    const lamp = makeLamp(world); lamp.position.set(3.0, 0, 3.7); g.add(lamp);
     // 화분
     for (const sx of [-1.7, 1.7]) {
       const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.22, 0.4, 10), toon(0xe07a5f)); pot.position.set(sx, 0.2, 2.6); g.add(pot);
@@ -247,18 +260,8 @@ export function buildWorld(scene, playerColors) {
     world.colliders.push({ x: hx, z: hz, r: 2.8 });
   }
 
-  // 떠다니는 적혈구 (배경)
-  const rbcMat = toon(0xff4d6d);
-  for (let i = 0; i < 40; i++) {
-    const m = outline(new THREE.Mesh(new THREE.TorusGeometry(1.0, 0.55, 10, 20), rbcMat), 1.04);
-    const r = 30 + Math.random() * (MAP_RADIUS - 20), a = Math.random() * Math.PI * 2, h = 12 + Math.random() * 20;
-    m.position.set(Math.cos(a) * r, h, Math.sin(a) * r);
-    m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
-    m.scale.setScalar(0.8 + Math.random() * 1.2);
-    scene.add(m);
-    const sp = 0.05 + Math.random() * 0.08, ph = Math.random() * 6;
-    world.anims.push((t) => { m.position.y = h + Math.sin(t * 0.6 + ph) * 1.2; m.rotation.x += sp * 0.05; m.rotation.y += sp * 0.03; });
-  }
+  // 하늘에 뭉게구름
+  makeClouds(world, scene);
 
   scatterDecor(world, scene);
 
@@ -274,6 +277,10 @@ export function buildWorld(scene, playerColors) {
     world.sky.material.uniforms.night.value = f;
     world.stars.material.opacity = f;
     moon.material.opacity = f;
+    const c = new THREE.Color();
+    for (const l of world.lampMats) l.mat.color.copy(c.setHex(l.day).lerp(new THREE.Color(l.night), f));
+    if (world.lampGlow) world.lampGlow.opacity = f * 0.9;
+    world.cloudMat.color.setHex(0xffffff).lerp(new THREE.Color(0x4a4f7a), f);
   };
   world.update = (t, dt) => {
     for (const fn of world.anims) fn(t, dt);
@@ -339,7 +346,7 @@ function makeRepair(world, scene, x, z, a) {
   return { x, z, group: g, siren, ring, beam, alarm: false };
 }
 
-// ── 넓은 맵의 빈 곳을 채우는 장식: 세포 나무 · 버섯 · 바위 ──
+// ── 넓은 마을의 빈 곳을 채우는 장식: 나무 · 소나무 · 덤불 · 꽃밭 ──
 function scatterDecor(world, scene) {
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; // 매번 같은 배치
@@ -358,37 +365,20 @@ function scatterDecor(world, scene) {
     }
     return r > MAP_RADIUS - 2;
   };
-  const leafCols = [0x7bd389, 0xa0e8af, 0xffc8dd, 0xbde0fe, 0xffe066, 0xcdb4db];
   let placed = 0;
-  for (let tries = 0; tries < 900 && placed < 70; tries++) {
+  for (let tries = 0; tries < 1400 && placed < 110; tries++) {
     const a = rnd() * Math.PI * 2, r = 12 + rnd() * (MAP_RADIUS - 12);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
-    if (blocked(x, z) || world.colliders.some(c => Math.hypot(c.x - x, c.z - z) < c.r + 3)) continue;
-    const kind = rnd(), g = new THREE.Group(), s = 0.8 + rnd() * 0.7;
-    let rad;
-    if (kind < 0.5) { // 세포 나무: 줄기 + 동글동글 잎
-      const trunk = outline(new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.4, 2.4, 10), toon(0xf4a3b4)));
-      trunk.position.y = 1.2; g.add(trunk);
-      const col = leafCols[Math.floor(rnd() * leafCols.length)];
-      for (let k = 0; k < 3; k++) {
-        const b = outline(new THREE.Mesh(new THREE.SphereGeometry(1.1 - k * 0.15, 16, 12), toon(col)), 1.05);
-        b.position.set((k - 1) * 0.6, 2.9 + (k % 2) * 0.5, (k % 2 - 0.5) * 0.5); g.add(b);
-      }
-      rad = 0.6;
-    } else if (kind < 0.8) { // 버섯
-      const st = outline(new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.38, 1.0, 10), toon(0xfff6ea))); st.position.y = 0.5; g.add(st);
-      const cap = outline(new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), toon([0xff6f91, 0xffbe0b, 0x8338ec][Math.floor(rnd() * 3)])), 1.05);
-      cap.position.y = 0.95; g.add(cap);
-      for (let k = 0; k < 3; k++) { const d = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), toon(0xffffff)); const da = k * 2.1; d.position.set(Math.cos(da) * 0.5, 1.55, Math.sin(da) * 0.5); g.add(d); }
-      rad = 0.5;
-    } else { // 말랑 바위(세포 덩어리)
-      const rock = outline(new THREE.Mesh(new THREE.DodecahedronGeometry(1.0, 1), toon(0xf7c6d0)), 1.05);
-      rock.scale.set(1.3, 0.8, 1.0); rock.position.y = 0.6; g.add(rock);
-      rad = 1.1;
-    }
+    if (blocked(x, z) || world.colliders.some(c => Math.hypot(c.x - x, c.z - z) < c.r + 2.5)) continue;
+    const kind = rnd(), s = 0.85 + rnd() * 0.6;
+    let g, rad;
+    if (kind < 0.42) { g = makeTree(rnd); rad = 0.6; }
+    else if (kind < 0.6) { g = makePine(); rad = 0.6; }
+    else if (kind < 0.8) { g = makeBush(rnd); rad = 0.9; }
+    else { g = makeFlowers(rnd); rad = 0; }
     g.scale.setScalar(s); g.rotation.y = rnd() * 6.28;
     g.position.set(x, 0, z); scene.add(g);
-    world.colliders.push({ x, z, r: rad * s });
+    if (rad) world.colliders.push({ x, z, r: rad * s });
     placed++;
   }
 }

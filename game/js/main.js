@@ -29,13 +29,13 @@ const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
 const scene = new THREE.Scene();
-const FOG_DAY = new THREE.Color(0xffe6ee), FOG_NIGHT = new THREE.Color(0x1d1a45);
+const FOG_DAY = new THREE.Color(0xdcefff), FOG_NIGHT = new THREE.Color(0x1d1a45);
 scene.fog = new THREE.Fog(FOG_DAY.clone(), 60, 170);
 const EYE = 1.35; // 1인칭 눈높이
 const camera = new THREE.PerspectiveCamera(72, 1, 0.1, 600);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-const hemi = new THREE.HemisphereLight(0xffffff, 0xffb3c6, 1.9);
+const hemi = new THREE.HemisphereLight(0xffffff, 0x9fcf7a, 1.9);
 const sun = new THREE.DirectionalLight(0xfff4e0, 1.5); sun.position.set(20, 40, 10);
 scene.add(hemi, sun);
 // 밤: 내 손전등
@@ -900,12 +900,16 @@ function drawMinimap() {
   const W = mm.width, c = W / 2, k = (W / 2 - 6) / (MAP_RADIUS + 4);
   mctx.clearRect(0, 0, W, W);
   const night = G.phase === 'night';
-  mctx.fillStyle = night ? 'rgba(30,26,70,.85)' : 'rgba(255,210,222,.92)';
+  mctx.fillStyle = night ? 'rgba(30,40,60,.88)' : 'rgba(150,212,120,.95)';
   mctx.beginPath(); mctx.arc(c, c, W / 2 - 2, 0, 7); mctx.fill();
-  mctx.lineWidth = 3; mctx.strokeStyle = '#ff6f91'; mctx.stroke();
+  mctx.lineWidth = 3; mctx.strokeStyle = night ? '#3f8f4f' : '#4f9e48'; mctx.stroke();
+  // 흙길
+  mctx.strokeStyle = night ? 'rgba(200,180,140,.35)' : 'rgba(234,214,170,.95)'; mctx.lineWidth = Math.max(2, 3.2 * (W / 2 - 6) / (MAP_RADIUS + 4));
+  for (const z of world.zones) { mctx.beginPath(); mctx.moveTo(c, c); mctx.lineTo(c + z.x * (W / 2 - 6) / (MAP_RADIUS + 4), c + z.z * (W / 2 - 6) / (MAP_RADIUS + 4)); mctx.stroke(); }
   const X = x => c + x * k, Z = z => c + z * k;
   for (const z of world.zones) { mctx.fillStyle = '#' + z.color.toString(16).padStart(6, '0'); mctx.beginPath(); mctx.arc(X(z.x), Z(z.z), 8 * k, 0, 7); mctx.fill(); mctx.font = `${Math.round(13 * W / 180)}px sans-serif`; mctx.textAlign = 'center'; mctx.textBaseline = 'middle'; mctx.fillText(z.icon, X(z.x), Z(z.z)); }
-  mctx.fillStyle = '#ff3366'; mctx.beginPath(); mctx.arc(c, c, 9 * k, 0, 7); mctx.fill();
+  mctx.fillStyle = '#e2dccf'; mctx.beginPath(); mctx.arc(c, c, 9.5 * k, 0, 7); mctx.fill();
+  mctx.fillStyle = '#63c7f2'; mctx.beginPath(); mctx.arc(c, c, 3.6 * k, 0, 7); mctx.fill();
   for (const p of G.players) {
     const h = p.house; mctx.fillStyle = p.alive ? CSS(h.roofColor) : '#888';
     mctx.fillRect(X(h.x) - 2.4 * k * 1.6, Z(h.z) - 2.4 * k * 1.6, 4.8 * k * 1.6, 4.8 * k * 1.6);
