@@ -56,7 +56,7 @@ export function fence(len) {
   return g;
 }
 
-// ── 분수 광장 (심장 회의실) ──
+// ── 분수 (뇌 광장 모델을 못 불러올 때 대신) ──
 export function makeFountain(world, scene) {
   const g = new THREE.Group();
   const stone = toon(0xd9d2c5);
@@ -95,7 +95,7 @@ const BUILDINGS = {
   bone:      { name: '🏋️ 튼튼 체육관', wall: 0xf5f3ea, roof: 0xf4a261 },
   vessel:    { name: '📮 순환 우체국', wall: 0xffe4e1, roof: 0xd62828 },
 };
-export function makeZoneBuilding(world, scene, id, cx, cz, a) {
+export function makeZoneBuilding(world, scene, id, cx, cz, a, color = 0xffd6e0, name = '') {
   const B = BUILDINGS[id], W = 7, H = 4.2, D = 5;
   const g = new THREE.Group();
   const body = outline(new THREE.Mesh(new THREE.BoxGeometry(W, H, D), toon(B.wall)), 1.02); body.position.y = H / 2; g.add(body);
@@ -150,33 +150,114 @@ export function makeZoneBuilding(world, scene, id, cx, cz, a) {
     const cap = outline(new THREE.Mesh(new THREE.SphereGeometry(0.45, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), toon(0xe63946))); cap.position.set(W / 2 + 0.9, 1.4, D / 2 - 0.3); g.add(cap);
     for (let k = 0; k < 3; k++) { const b = outline(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.9), toon(0xd9a066))); b.position.set(-W / 2 - 0.8, 0.35 + (k === 2 ? 0.7 : 0), (k === 1 ? 1 : 0) - 0.4); g.add(b); }
   }
-  const out = 11.5;
+  const out = 12.5; // 구역 가운데에서 건물(방) 가운데까지 (방 뒤쪽이 마을 울타리에 닿지 않게)
   const x = cx + Math.cos(a) * out, z = cz + Math.sin(a) * out;
   const holder = new THREE.Group(); holder.add(g);
   holder.position.set(x, 0, z);
   holder.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)); // 앞면이 마을 가운데를 봄
   scene.add(holder);
-  world.colliders.push({ x, z, r: 4.6 });
 
   // Tripo3D 기관 건물로 바꾸기 (불러오면 상자 건물은 숨김, 실패하면 그대로 둠)
   const M = ORGAN_MODELS[id];
+  holder.updateMatrixWorld(true);
+  for (const m of M || []) if (m.dx) { // 옆에 따로 선 장식 건물도 부딪히게 (나무가 그 자리에 안 생기게 미리)
+    const p = holder.localToWorld(new THREE.Vector3(m.dx, 0, m.dz || 0));
+    world.colliders.push({ x: p.x, z: p.z, r: m.size * 0.4 });
+  }
   if (M) Promise.all(M.map(m => placeModel(holder, m.file, m.size, organMat).then(r => {
     r.mesh.position.x += m.dx || 0; r.mesh.position.z += m.dz || 0; r.mesh.rotation.y = m.ry || 0;
     return r;
-  }))).then(() => { g.visible = false; (world.organProps[id] || []).forEach(m => m.removeFromParent()); }).catch(e => console.warn('기관 건물 모델을 못 불러옴:', id, e));
+  }))).then(() => { g.visible = false; }).catch(e => console.warn('기관 건물 모델을 못 불러옴:', id, e));
+
+  // 건물 안 미션 방 (벽에는 문 하나, 안에 들어가면 바깥 건물은 숨김)
+  return makeRoom(world, scene, id, holder, color, name);
 }
 
-// 기관 구역별 Tripo 모델 (앞면 = +Z = 구역 가운데 쪽)
+// 기관 구역별 Tripo 모델 (앞면 = +Z = 구역 가운데 쪽). dx가 있으면 옆에 세우는 장식 건물
 const ORGAN_MODELS = {
-  lungs:     [{ file: 'b_lungs', size: 9 }],
-  brain:     [{ file: 'plaza_brain', size: 12.5 }, { file: 'b_sensory', size: 6.5, dx: 9.5, dz: 1, ry: -0.5 }],
-  digestive: [{ file: 'b_stomach', size: 9 }],
-  excretory: [{ file: 'b_kidney', size: 9 }],
-  bone:      [{ file: 'b_bone_muscle', size: 9.5 }],
-  vessel:    [{ file: 'b_heart', size: 9 }],
+  lungs:     [{ file: 'b_lungs', size: 13.5 }],
+  brain:     [{ file: 'b_sensory', size: 13 }],
+  digestive: [{ file: 'b_stomach', size: 13.5 }],
+  excretory: [{ file: 'b_kidney', size: 13.5 }],
+  bone:      [{ file: 'b_bone_muscle', size: 14 }],
+  vessel:    [{ file: 'b_heart', size: 13.5 }],
 };
+
+// ── 🚪 건물 안 미션 방 ──
+export const ROOM_R = 7;   // 방 반지름 (건물 모델 반지름보다 조금 커서, 밖에서는 벽이 안 보임)
+const ROOM_H = 6;
+const DOOR_HALF = 2.4;       // 문 너비의 절반
+function makeRoom(world, scene, id, holder, color, name) {
+  const R = ROOM_R;
+  const inner = new THREE.Group();
+  inner.position.copy(holder.position); inner.rotation.copy(holder.rotation);
+  inner.visible = false; scene.add(inner);
+  const gap = Math.asin(DOOR_HALF / R); // 문 쪽(+Z)은 벽이 없음
+  const wallGeo = new THREE.CylinderGeometry(R, R, ROOM_H, 56, 1, true, gap, Math.PI * 2 - gap * 2);
+  const wall = new THREE.Mesh(wallGeo, toon(0xfff6ea, { side: THREE.DoubleSide })); wall.position.y = ROOM_H / 2; inner.add(wall);
+  const wains = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.04, R - 0.04, 1.3, 56, 1, true, gap, Math.PI * 2 - gap * 2), toon(color, { side: THREE.DoubleSide }));
+  wains.position.y = 0.65; inner.add(wains);
+  const trim = new THREE.Mesh(new THREE.CylinderGeometry(R - 0.06, R - 0.06, 0.18, 56, 1, true, gap, Math.PI * 2 - gap * 2), toon(0x8b5a3c, { side: THREE.DoubleSide }));
+  trim.position.y = 1.35; inner.add(trim);
+  const fc = cobbleTexture('#fbf3e4', '#eee0c8'); fc.repeat.set(6, 6);
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(R, 56), toon(0xffffff, { map: fc })); floor.rotation.x = -Math.PI / 2; floor.position.y = 0.05; inner.add(floor);
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(3.2, 40), toon(color)); rug.rotation.x = -Math.PI / 2; rug.position.set(0, 0.06, 0.5); inner.add(rug);
+  const ceil = new THREE.Mesh(new THREE.CircleGeometry(R, 56), toon(new THREE.Color(color).lerp(new THREE.Color(0xffffff), 0.55).getHex()));
+  ceil.rotation.x = Math.PI / 2; ceil.position.y = ROOM_H; inner.add(ceil);
+  // 천장 등 + 둥근 창
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 10), new THREE.MeshBasicMaterial({ color: 0xfff3c4 })); bulb.position.y = ROOM_H - 0.7; inner.add(bulb);
+  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.6, 6), toon(0x555555)); cord.position.y = ROOM_H - 0.2; inner.add(cord);
+  const winMat = new THREE.MeshBasicMaterial({ color: 0xbfe8ff });
+  world.lampMats.push({ mat: winMat, day: 0xbfe8ff, night: 0x2b3a6e });
+  for (const th of [1.35, 2.2, 4.08, 4.93]) {
+    const w = outline(new THREE.Mesh(new THREE.CircleGeometry(0.75, 20), winMat), 1.15);
+    w.position.set(Math.sin(th) * (R - 0.08), 3.4, Math.cos(th) * (R - 0.08)); w.lookAt(0, 3.4, 0); inner.add(w);
+  }
+  const sign = makeLabel(name + ' 안', { size: 0.8, bg: 'rgba(120,75,40,.95)', depthTest: true }); sign.position.set(0, 5.2, -R + 0.4); inner.add(sign);
+
+  // 문틀 (밖에서도 보임: 여기로 들어가요)
+  const arch = new THREE.Group(); arch.position.copy(holder.position); arch.rotation.copy(holder.rotation); scene.add(arch);
+  const wood = toon(0xa86b42);
+  for (const sx of [-1, 1]) { const p = outline(new THREE.Mesh(new THREE.BoxGeometry(0.45, 4.2, 0.45), wood), 1.06); p.position.set(sx * (DOOR_HALF - 0.1), 2.1, R + 0.05); arch.add(p); }
+  const beam = outline(new THREE.Mesh(new THREE.BoxGeometry(DOOR_HALF * 2 + 0.6, 0.5, 0.6), wood), 1.05); beam.position.set(0, 4.3, R + 0.05); arch.add(beam);
+  const mat = new THREE.Mesh(new THREE.PlaneGeometry(DOOR_HALF * 2 - 0.6, 2.2), toon(color)); mat.rotation.x = -Math.PI / 2; mat.position.set(0, 0.07, R + 1.0); arch.add(mat);
+  const enter = makeLabel('🚪 들어가기', { size: 0.7, bg: 'rgba(30,140,90,.92)', depthTest: true }); enter.position.set(0, 5.05, R + 0.4); arch.add(enter);
+
+  // 벽 충돌: 벽을 따라 작은 원을 줄줄이 (문 자리는 비움)
+  inner.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  for (let th = gap; th <= Math.PI * 2 - gap + 1e-6; th += 0.6 / R) {
+    v.set(Math.sin(th) * R, 0, Math.cos(th) * R); inner.localToWorld(v);
+    world.colliders.push({ x: v.x, z: v.z, r: 0.5, wall: true });
+  }
+  const u = new THREE.Vector3(0, 0, 1).applyQuaternion(inner.quaternion); // 문 방향
+  const room = {
+    id, x: holder.position.x, z: holder.position.z, R, ux: u.x, uz: u.z, holder, inner, content: [inner],
+    /** 방 기준 좌표(문 쪽 +z) → 월드 좌표 */
+    local: (lx, lz) => inner.localToWorld(new THREE.Vector3(lx, 0, lz)),
+    rotY: holder.rotation.y,
+  };
+  world.rooms.push(room);
+  return room;
+}
 // 모델 텍스처는 그대로 살리고, 빛은 다른 건물처럼 만화풍 계단으로
 const organMat = map => toon(0xffffff, { map });
+
+/** 🧠 뇌 광장: 마을 가운데 회의 장소 (Tripo plaza_brain). 불러오면 onLoaded() */
+export function makeBrainPlaza(world, scene, onLoaded) {
+  const holder = new THREE.Group(); scene.add(holder);
+  placeModel(holder, 'plaza_brain', 9, organMat).then(() => { // 뇌가 살짝 두근두근
+    onLoaded && onLoaded();
+    world.anims.push(t => { const b = 1 + Math.max(0, Math.sin(t * 2.2)) ** 4 * 0.025; holder.scale.set(b, b, b); });
+  }).catch(e => console.warn('뇌 광장 모델을 못 불러옴', e));
+  // 회의 때 앉은 자리에서 건너편 친구가 가려지지 않게 반투명으로
+  let seeThrough = false;
+  world.setPlazaSeeThrough = on => {
+    if (on === seeThrough) return; seeThrough = on;
+    holder.traverse(o => { if (o.isMesh) { o.material.transparent = on; o.material.opacity = on ? 0.28 : 1; o.material.depthWrite = !on; o.material.needsUpdate = true; } });
+  };
+  return holder;
+}
 
 /** 🛡️ 면역 요새: 의사(면역력)의 상징 건물. 구역 사이 빈 들판에 세움 */
 export function makeImmuneFort(world, scene, angleDeg, r) {
@@ -186,9 +267,9 @@ export function makeImmuneFort(world, scene, angleDeg, r) {
   holder.position.set(x, 0, z);
   holder.rotation.y = Math.atan2(-x, -z); // 마을 가운데를 봄
   scene.add(holder);
-  world.colliders.push({ x, z, r: 4.8 });
-  const lab = makeLabel('🛡️ 면역 요새', { size: 1.6, bg: 'rgba(40,110,200,.85)' }); lab.position.y = 11; holder.add(lab);
-  placeModel(holder, 'b_immune', 10, organMat).catch(e => { console.warn('면역 요새 모델을 못 불러옴', e); lab.visible = false; });
+  world.colliders.push({ x, z, r: 6.5 });
+  const lab = makeLabel('🛡️ 면역 요새', { size: 1.6, bg: 'rgba(40,110,200,.85)' }); lab.position.y = 15; holder.add(lab);
+  placeModel(holder, 'b_immune', 14, organMat).catch(e => { console.warn('면역 요새 모델을 못 불러옴', e); lab.visible = false; });
   return { x, z, group: holder };
 }
 

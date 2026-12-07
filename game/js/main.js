@@ -4,7 +4,7 @@
 // ══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
 import { ROLES, CITIZEN_EFFECT, DEFAULT_SETTINGS, SABOTAGES, assignRoles, nightTurns, resolveNight, tallyVotes, checkWin, activeDebuffs, shuffle } from './rules.js';
-import { buildWorld, makeBall, makePuddle, makeLabel, MAP_RADIUS, PLAYER_R, ZONES, HOUSE_RING } from './world.js';
+import { buildWorld, makeBall, makePuddle, makeLabel, MAP_RADIUS, PLAYER_R, ZONES, HOUSE_RING, routeGoal, PLAZA_R, SEAT_R } from './world.js';
 import { runMission, runRepair, missionFor } from './missions.js';
 import { createFx } from './fx.js';
 
@@ -209,8 +209,9 @@ function moveToward(p, dt) {
     if (dir.lengthSq() > 0.01) p.target = null; else dir.set(0, 0, 0);
   }
   if (dir.lengthSq() === 0 && p.target) {
-    dir.subVectors(p.target, p.pos); dir.y = 0;
-    if (dir.length() < 0.3) { p.target = null; dir.set(0, 0, 0); }
+    const goal = routeGoal(world, p.pos, p.target); // 건물 안팎이 다르면 문으로 돌아감
+    dir.subVectors(goal, p.pos); dir.y = 0;
+    if (goal === p.target && dir.length() < 0.3) { p.target = null; dir.set(0, 0, 0); }
   }
   p.moving = dir.lengthSq() > 0 && !(p === G.me && G.busy);
   if (p.moving) {
@@ -402,6 +403,12 @@ const zoneOf = id => world.zones.find(z => z.id === id);
 const pickDeliverZone = () => rand(world.zones.filter(z => z.id !== 'vessel')).id;
 
 // ══════════════ 봇 AI ══════════════
+/** 기계(그룹) 앞쪽 dist 만큼 떨어진 곳, 옆으로 조금 흩어지게 */
+function frontOf(obj, dist, spread) {
+  const f = obj.getWorldDirection(new THREE.Vector3()); f.y = 0; f.normalize();
+  const side = new THREE.Vector3(-f.z, 0, f.x).multiplyScalar((Math.random() - .5) * spread);
+  return obj.getWorldPosition(new THREE.Vector3()).setY(0).addScaledVector(f, dist).add(side);
+}
 function botDayStart(p) { p.ai = { wait: Math.random() * 2, task: null, stuck: 0 }; }
 function botDayUpdate(p, dt) {
   const ai = p.ai;
@@ -410,7 +417,7 @@ function botDayUpdate(p, dt) {
     if (ai.repair.delay > 0) ai.repair.delay -= dt; // 알아채기 전에는 하던 일 계속
     else {
       const r = world.repairs[SABOTAGES[ai.repair.id].zone];
-      const spot = () => new THREE.Vector3(r.x, 0, r.z).add(new THREE.Vector3(-r.x, 0, -r.z).normalize().multiplyScalar(2.3)).add(new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5));
+      const spot = () => frontOf(r.group, 2.4, 1.0);
       if (!ai.repair.going) { ai.repair.going = true; ai.task = null; p.target = spot(); }
       if (ai.stuck > 1.2) { p.target = p.pos.clone().add(new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).multiplyScalar(8)); ai.repair.detour = true; ai.stuck = 0; }
       if (!p.target) {
@@ -440,11 +447,9 @@ function botDayUpdate(p, dt) {
   if (!ai.task) {
     const next = p.missions.find(m => !m.done);
     const st = next ? world.stations[next.st] : rand(world.stations);
-    const off = new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).multiplyScalar(2.2);
     ai.task = { m: next || null, working: null };
     if (next && next.stage === 1) { const z = zoneOf(next.deliver); p.target = new THREE.Vector3(z.x * 0.92, 0, z.z * 0.92); return; }
-    const dir = new THREE.Vector3(-st.x, 0, -st.z).normalize().multiplyScalar(2.2);
-    p.target = new THREE.Vector3(st.x, 0, st.z).add(dir).add(off);
+    p.target = frontOf(st.group, 2.3, 0.9); // 기계 화면 앞에 서기 (건물 안 방에서도 기계에 안 끼게)
     if (!next) ai.task.m = null;
   }
   if (p.ai.stuck > 1.2) { // 끼었으면 옆으로 비켜 다시
@@ -546,7 +551,7 @@ async function dayPhase() {
   setEnv('day'); flash.intensity = 0;
   const d = activeDebuffs(G.players);
   if (d.puddles && world.puddles.length === 0) {
-    for (let i = 0; i < 20; i++) { const a = Math.random() * Math.PI * 2, r = 12 + Math.random() * (MAP_RADIUS - 20); world.puddles.push(makePuddle(scene, Math.cos(a) * r, Math.sin(a) * r)); }
+    for (let i = 0; i < 20; i++) { const a = Math.random() * Math.PI * 2, r = PLAZA_R + 3 + Math.random() * (MAP_RADIUS - PLAZA_R - 11); world.puddles.push(makePuddle(scene, Math.cos(a) * r, Math.sin(a) * r)); }
   }
   // 미션 배정 (매일 S.missionsPerPlayer개씩)
   for (const p of G.players) {
@@ -612,7 +617,7 @@ async function nightPhase() {
       if (actors.length) botNightAct(role, actors[0]);
     }
   }
-  cover(true, { ico: '🌅', title: '아침이 밝았습니다', sub: '모두 눈을 뜨고 심장 회의실로 모이세요!' });
+  cover(true, { ico: '🌅', title: '아침이 밝았습니다', sub: '모두 눈을 뜨고 뇌 광장 회의실로 모이세요!' });
   await sleep(FAST ? 1000 : 2200);
   cover(false);
 }
@@ -758,7 +763,7 @@ async function meetingPhase() {
   setPhaseChip(`🌅 ${G.day}일차 아침 회의`);
   setEnv('meeting'); flash.intensity = 0; releaseMouse();
   // 원탁 둘레 자기 의자에 앉기 (1인칭: 내 자리에서 테이블을 바라봄)
-  G.players.forEach(p => { const a = p.id / G.players.length * Math.PI * 2; p.pos.set(Math.cos(a) * 5.6, 0, Math.sin(a) * 5.6); p.target = null; p.facing = Math.atan2(-p.pos.x, -p.pos.z); });
+  G.players.forEach(p => { const a = p.id / G.players.length * Math.PI * 2; p.pos.set(Math.cos(a) * SEAT_R, 0, Math.sin(a) * SEAT_R); p.target = null; p.facing = Math.atan2(-p.pos.x, -p.pos.z); });
   G.yaw = Math.atan2(G.me.pos.x, G.me.pos.z); G.pitch = -0.2; G.speaker = null;
 
   // 밤 결과 처리
@@ -969,8 +974,10 @@ function frame() {
     if (G.phase === 'night' && G.nightActor) $('hud-timer').textContent = fmt(timeLeft());
   } else {
     // 시작 화면: 맵 위를 천천히 도는 카메라
-    if (!window.__freeCam) { camera.position.set(Math.cos(t * 0.1) * 52, 24, Math.sin(t * 0.1) * 52); camera.lookAt(0, 2, 0); }
+    if (!window.__freeCam) { camera.position.set(Math.cos(t * 0.1) * 62, 28, Math.sin(t * 0.1) * 62); camera.lookAt(0, 2, 0); }
   }
+  world.updateRooms(camera.position);
+  world.setPlazaSeeThrough?.(!!(G.me && G.phase === 'meeting' && G.me.alive));
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

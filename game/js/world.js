@@ -2,11 +2,13 @@
 //  3D 월드 (밝고 귀여운 만화풍): 인체 맵, 집, 미션 스테이션, 공 캐릭터
 // ══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
-import { grassTexture, cobbleTexture, makeFountain, makeStump, makeZoneBuilding, makeLamp, makeTree, makePine, makeBush, makeFlowers, makeClouds, fence, makeImmuneFort } from './village.js';
+import { grassTexture, cobbleTexture, makeFountain, makeStump, makeZoneBuilding, makeLamp, makeTree, makePine, makeBush, makeFlowers, makeClouds, fence, makeImmuneFort, makeBrainPlaza } from './village.js';
 
-export const MAP_RADIUS = 76;
-export const HOUSE_RING = 26;
-export const ZONE_RING = 57;
+export const MAP_RADIUS = 90;  // (v9) 76 → 90 맵 키움
+export const HOUSE_RING = 32;
+export const ZONE_RING = 68;
+export const PLAZA_R = 12;     // 가운데 뇌 광장(회의실) 바닥 반지름
+export const SEAT_R = 7.6;     // 회의 의자(그루터기)까지 거리
 const ZONE_R = 10; // 기관 구역 바닥 반지름
 export const PLAYER_R = 0.8;
 const OUTLINE = 0x4a3530;
@@ -92,7 +94,7 @@ function makeStars() {
   return new THREE.Points(g, new THREE.PointsMaterial({ color: 0xfff6c8, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, fog: false }));
 }
 export function buildWorld(scene, playerColors) {
-  const world = { houses: [], stations: [], zones: [], puddles: [], colliders: [], anims: [], repairs: {}, lampMats: [], organProps: {}, night: 0 };
+  const world = { houses: [], stations: [], zones: [], puddles: [], colliders: [], anims: [], repairs: {}, lampMats: [], organProps: {}, rooms: [], night: 0 };
   const add = (m, parent = scene) => { parent.add(m); return m; };
 
   // 하늘, 별
@@ -119,19 +121,19 @@ export function buildWorld(scene, playerColors) {
   const edgeGeo = new THREE.DodecahedronGeometry(0.32, 0), edgeMat = toon(0xc9c1b3);
   for (const z of ZONES) {
     const a = THREE.MathUtils.degToRad(z.angle);
-    const len = ZONE_RING - ZONE_R - 8.5 + 0.5;
+    const len = ZONE_RING - ZONE_R - (PLAZA_R - 1) + 0.5;
     const p = add(new THREE.Mesh(new THREE.PlaneGeometry(3.2, len), pathMat));
     p.rotation.x = -Math.PI / 2; p.rotation.z = -a - Math.PI / 2;
-    const mid = 8.5 + len / 2;
+    const mid = PLAZA_R - 1 + len / 2;
     p.position.set(Math.cos(a) * mid, 0.015, Math.sin(a) * mid);
     // 길가 돌 + 가로등
-    for (let d = 11; d < ZONE_RING - ZONE_R; d += 2.6) {
+    for (let d = PLAZA_R + 1.5; d < ZONE_RING - ZONE_R; d += 2.6) {
       for (const s of [-1, 1]) {
         const st = add(new THREE.Mesh(edgeGeo, edgeMat)); st.scale.y = 0.45; st.rotation.y = d;
         st.position.set(Math.cos(a) * d - Math.sin(a) * 1.95 * s, 0.08, Math.sin(a) * d + Math.cos(a) * 1.95 * s);
       }
     }
-    for (let d = 14, k = 0; d < ZONE_RING - ZONE_R - 2; d += 10, k++) {
+    for (let d = PLAZA_R + 4.5, k = 0; d < ZONE_RING - ZONE_R - 2; d += 10, k++) {
       const s = k % 2 ? 1 : -1, x = Math.cos(a) * d - Math.sin(a) * 2.9 * s, zz = Math.sin(a) * d + Math.cos(a) * 2.9 * s;
       const lamp = makeLamp(world); lamp.position.set(x, 0, zz); scene.add(lamp);
       world.colliders.push({ x, z: zz, r: 0.35 });
@@ -144,25 +146,26 @@ export function buildWorld(scene, playerColors) {
   const ringPath = add(new THREE.Mesh(new THREE.RingGeometry(HOUSE_RING - 5.6, HOUSE_RING - 3.0, 80), pathMat));
   ringPath.rotation.x = -Math.PI / 2; ringPath.position.y = 0.012;
 
-  // ── 중앙: 심장 분수 광장 (회의실) ──
-  const cob = cobbleTexture(); cob.repeat.set(9, 9);
-  const plaza = add(new THREE.Mesh(new THREE.CircleGeometry(9.5, 56), toon(0xffffff, { map: cob })));
+  // ── 중앙: 🧠 뇌 광장 (모여서 회의하는 곳) ──
+  const cob = cobbleTexture(); cob.repeat.set(11, 11);
+  const plaza = add(new THREE.Mesh(new THREE.CircleGeometry(PLAZA_R, 64), toon(0xffffff, { map: cob })));
   plaza.rotation.x = -Math.PI / 2; plaza.position.y = 0.02;
-  const plazaRim = add(new THREE.Mesh(new THREE.RingGeometry(9.2, 9.9, 56), toon(0xb9ae9c)));
+  const plazaRim = add(new THREE.Mesh(new THREE.RingGeometry(PLAZA_R - 0.3, PLAZA_R + 0.4, 64), toon(0xd9a7e8)));
   plazaRim.rotation.x = -Math.PI / 2; plazaRim.position.y = 0.025;
-  makeFountain(world, scene);
+  const fountain = makeFountain(world, scene); // 모델을 못 불러오면 보이는 대신 분수
   for (let i = 0; i < playerColors.length; i++) { // 그루터기 의자 (플레이어 색 방석)
     const a = i / playerColors.length * Math.PI * 2;
-    const st = makeStump(playerColors[i]); st.position.set(Math.cos(a) * 5.6, 0, Math.sin(a) * 5.6); scene.add(st);
+    const st = makeStump(playerColors[i]); st.position.set(Math.cos(a) * SEAT_R, 0, Math.sin(a) * SEAT_R); scene.add(st);
   }
   const heart = add(outline(makeHeart(), 1.05)); heart.position.set(0, 4.2, 0);
   world.heart = heart;
-  const pl = add(makeLabel('💓 심장 분수 광장 · 회의실', { size: 1.3, bg: 'rgba(230,70,110,.9)' })); pl.position.set(0, 6.2, 0);
+  makeBrainPlaza(world, scene, () => { fountain.visible = false; heart.visible = false; });
+  const pl = add(makeLabel('🧠 뇌 광장 · 회의실', { size: 1.3, bg: 'rgba(150,90,200,.92)' })); pl.position.set(0, 7.4, 0);
   for (let i = 0; i < 6; i++) { // 광장 가로등
     const a = i / 6 * Math.PI * 2; const lamp = makeLamp(world); // 길과 길 사이
-    lamp.position.set(Math.cos(a) * 8.6, 0, Math.sin(a) * 8.6); scene.add(lamp); world.colliders.push({ x: lamp.position.x, z: lamp.position.z, r: 0.35 });
+    lamp.position.set(Math.cos(a) * (PLAZA_R - 1), 0, Math.sin(a) * (PLAZA_R - 1)); scene.add(lamp); world.colliders.push({ x: lamp.position.x, z: lamp.position.z, r: 0.35 });
   }
-  world.colliders.push({ x: 0, z: 0, r: 3.9 });
+  world.colliders.push({ x: 0, z: 0, r: 4.4 });
 
   // ── 기관 구역 + 미션 스테이션 ──
   for (const z of ZONES) {
@@ -174,16 +177,19 @@ export function buildWorld(scene, playerColors) {
     const rim = add(new THREE.Mesh(new THREE.RingGeometry(ZONE_R - 0.7, ZONE_R + 0.2, 48), toon(z.color)));
     rim.rotation.x = -Math.PI / 2; rim.position.set(cx, 0.035, cz);
     const lab = add(makeLabel(z.name, { size: 2.0, bg: 'rgba(90,60,40,.75)' })); lab.position.set(cx, 11.5, cz);
-    makeZoneBuilding(world, scene, z.id, cx, cz, a);
+    const room = makeZoneBuilding(world, scene, z.id, cx, cz, a, z.color, z.name);
     // 배달 목적지 표시 (구역 가운데, 초록 빛기둥 + 상자)
     const dBeam = add(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 30, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0x5cff9d, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, fog: false })));
     dBeam.position.set(cx, 15, cz); dBeam.visible = false;
     const dBox = add(makeLabel('📦 배달', { size: 1.1, bg: 'rgba(30,160,90,.9)' })); dBox.position.set(cx, 5.2, cz); dBox.visible = false;
     world.zones.push({ ...z, x: cx, z: cz, dBeam, dBox });
     decorateZone(world, scene, z.id, cx, cz, a);
-    const px = -Math.sin(a), pz = Math.cos(a);
+    // 기관 소품(폐 풍선·뇌·콩팥…)은 건물 안 방 안쪽 벽 앞으로 옮겨서 방 꾸미기로 씀
+    const shift = 12.5 - 2;
+    for (const m of world.organProps[z.id] || []) { m.position.x += Math.cos(a) * shift; m.position.z += Math.sin(a) * shift; room.content.push(m); m.visible = false; }
+    // 미션 기계 2대는 건물 안 방에 (문을 바라보게)
     for (const s of [-1, 1]) {
-      const sx = cx + px * 3.8 * s - Math.cos(a) * 1.2, sz = cz + pz * 3.8 * s - Math.sin(a) * 1.2;
+      const sp = room.local(3.4 * s, -0.6), sx = sp.x, sz = sp.z;
       const g = new THREE.Group();
       const base = outline(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.1, 1.1, 24), toon(0xffffff)));
       base.position.y = 0.55; g.add(base);
@@ -198,12 +204,12 @@ export function buildWorld(scene, playerColors) {
       beam.position.y = 13; beam.visible = false; g.add(beam);
       const arrow = makeStar(); arrow.position.y = 4.3; arrow.visible = false; g.add(arrow);
       g.position.set(sx, 0, sz);
-      g.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a));
+      g.rotation.y = room.rotY;
       scene.add(g);
       world.stations.push({ idx: world.stations.length, zone: z.id, zoneName: z.name, x: sx, z: sz, group: g, ring, arrow, beam, screenMat: scrMat });
       world.colliders.push({ x: sx, z: sz, r: 1.2 });
     }
-    if (['lungs', 'brain', 'vessel'].includes(z.id)) world.repairs[z.id] = makeRepair(world, scene, cx - Math.cos(a) * 6.2, cz - Math.sin(a) * 6.2, a);
+    if (['lungs', 'brain', 'vessel'].includes(z.id)) { const rp = room.local(-3.4, 1.4); world.repairs[z.id] = makeRepair(world, scene, rp.x, rp.z, a); } // 수리 기계도 방 안
   }
 
   // ── 🛡️ 면역 요새 (혈관 구역과 폐 구역 사이 바깥 들판) ──
@@ -285,6 +291,16 @@ export function buildWorld(scene, playerColors) {
     if (world.lampGlow) world.lampGlow.opacity = f * 0.9;
     world.cloudMat.color.setHex(0xffffff).lerp(new THREE.Color(0x4a4f7a), f);
   };
+  /** 카메라가 들어가 있는 방만 안을 보여 주고, 그 건물 바깥 모양은 숨김 */
+  world.updateRooms = cam => {
+    const inRoom = roomAt(world, cam.x, cam.z);
+    for (const r of world.rooms) {
+      const on = r === inRoom;
+      if (r.shown === on) continue;
+      r.shown = on; r.holder.visible = !on;
+      for (const m of r.content) m.visible = on;
+    }
+  };
   world.update = (t, dt) => {
     for (const fn of world.anims) fn(t, dt);
     for (const h of world.houses) { // 문 열고 닫기
@@ -301,6 +317,32 @@ export function buildWorld(scene, playerColors) {
     for (const s of world.stations) if (s.arrow.visible) { s.arrow.position.y = 4.3 + Math.sin(t * 3) * 0.35; s.arrow.rotation.y += dt * 2; }
   };
   return world;
+}
+
+/** 이 위치가 들어 있는 건물 방 (없으면 undefined) */
+export function roomAt(world, x, z) {
+  return world.rooms.find(r => Math.hypot(x - r.x, z - r.z) < r.R);
+}
+/**
+ * 길 찾기: 지금 위치와 목표가 다른 방(또는 방/바깥)에 있으면, 문을 거쳐 가는 다음 지점을 돌려줌.
+ * 같은 곳이면 목표 그대로.
+ */
+export function routeGoal(world, pos, target) {
+  const ra = roomAt(world, pos.x, pos.z), rb = roomAt(world, target.x, target.z);
+  if (ra === rb) return target;
+  const r = ra || rb;
+  const dx = pos.x - r.x, dz = pos.z - r.z;
+  const along = dx * r.ux + dz * r.uz, lat = -dx * r.uz + dz * r.ux;
+  const pt = d => new THREE.Vector3(r.x + r.ux * d, 0, r.z + r.uz * d);
+  const corridor = along > r.R - 3.3 && along < r.R + 2.3 && Math.abs(lat) < 1.1;
+  const doorIn = pt(r.R - 2.8), doorOut = pt(r.R + 1.8);
+  if (ra) return corridor ? doorOut : doorIn; // 방에서 나가기
+  if (corridor) return doorIn;                 // 문 앞 → 안으로
+  // 바깥: 건물 뒤쪽이면 벽을 따라 돌아서 문 앞으로
+  const ang = Math.atan2(lat, along);           // 0 = 문 방향
+  if (Math.abs(ang) < 0.9) return doorOut;
+  const na = ang - Math.sign(ang) * 0.8, rr = r.R + 2.6;
+  return new THREE.Vector3(r.x + (r.ux * Math.cos(na) - r.uz * Math.sin(na)) * rr, 0, r.z + (r.uz * Math.cos(na) + r.ux * Math.sin(na)) * rr);
 }
 
 function makeHeart() {
@@ -355,7 +397,7 @@ function scatterDecor(world, scene) {
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647; // 매번 같은 배치
   const blocked = (x, z) => {
     const r = Math.hypot(x, z), ang = Math.atan2(z, x);
-    if (r < 12 || Math.abs(r - ZONE_RING) < 4 || Math.abs(r - (HOUSE_RING - 4.3)) < 3.5) return true; // 회의실·둘레길
+    if (r < PLAZA_R + 2.5 || Math.abs(r - ZONE_RING) < 4 || Math.abs(r - (HOUSE_RING - 4.3)) < 3.5) return true; // 회의실·둘레길
     for (const zn of ZONES) { // 구역 + 회의실에서 구역으로 가는 길
       const a = THREE.MathUtils.degToRad(zn.angle), zx = Math.cos(a) * ZONE_RING, zz = Math.sin(a) * ZONE_RING;
       if (Math.hypot(x - zx, z - zz) < ZONE_R + 3) return true;
@@ -369,9 +411,10 @@ function scatterDecor(world, scene) {
     return r > MAP_RADIUS - 2;
   };
   let placed = 0;
-  for (let tries = 0; tries < 1400 && placed < 110; tries++) {
-    const a = rnd() * Math.PI * 2, r = 12 + rnd() * (MAP_RADIUS - 12);
+  for (let tries = 0; tries < 2000 && placed < 150; tries++) { // 맵이 넓어진 만큼 조금 더
+    const a = rnd() * Math.PI * 2, r = PLAZA_R + 2.5 + rnd() * (MAP_RADIUS - PLAZA_R - 2.5);
     const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (world.rooms.some(rm => Math.hypot(x - rm.x, z - rm.z) < rm.R + 3)) continue; // 건물(방) 안·문 앞은 비움
     if (blocked(x, z) || world.colliders.some(c => Math.hypot(c.x - x, c.z - z) < c.r + 2.5)) continue;
     const kind = rnd(), s = 0.85 + rnd() * 0.6;
     let g, rad;
@@ -408,7 +451,7 @@ function decorateZone(world, scene, id, cx, cz, a) {
     const tube = hideLater(put(outline(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 2.4, 12), toon(0xffc2d4))), 5.2, 0, 4.8));
     A.push(t => { const b = 1 + Math.sin(t * 1.6) * 0.12; lungs.forEach(l => l.scale.set(b, 1.4 * b, 0.9 * b)); });
     const belt = put(outline(new THREE.Mesh(new THREE.BoxGeometry(10, 0.5, 1.6), toon(0x6c7a96)), 1.03), 2.8, 0, 0.3);
-    belt.rotation.y = face + Math.PI / 2;
+    belt.rotation.y = face + Math.PI; // 구역을 가로지르게 (건물 문을 막지 않음)
     const boxes = [];
     for (let i = 0; i < 5; i++) {
       const b = outline(new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.7, 0.9), toon(0xffe0b3)));
@@ -428,7 +471,7 @@ function decorateZone(world, scene, id, cx, cz, a) {
       const s = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff07a }));
       s.position.copy(P(5 + (Math.random() - .5) * 4, (Math.random() - .5) * 5, 1 + Math.random() * 4)); scene.add(s); sparks.push(s); hideLater(s);
     }
-    A.push(t => sparks.forEach((s, i) => { s.visible = Math.sin(t * 6 + i * 1.7) > 0.3; s.scale.setScalar(1 + Math.sin(t * 10 + i) * 0.4); }));
+    A.push(t => sparks.forEach((s, i) => { s.scale.setScalar(Math.sin(t * 6 + i * 1.7) > 0.3 ? 1 + Math.sin(t * 10 + i) * 0.4 : 0.001); })); // visible은 방 보이기에 맡김
   } else if (id === 'digestive') {
     const st = put(outline(new THREE.Mesh(new THREE.SphereGeometry(1.8, 24, 18), toon(0xffb4a2))), 5.2, -1.5, 2.2);
     st.scale.set(1.3, 1, 0.9); st.rotation.z = 0.5; hideLater(st);
@@ -470,7 +513,7 @@ function decorateZone(world, scene, id, cx, cz, a) {
     A.push(t => { b1.position.y = 3.2 + Math.sin(t * 1.5) * 0.3; tr.scale.y = 1 + Math.abs(Math.sin(t * 4)) * 0.6; });
   } else if (id === 'vessel') {
     // 빨간 도로 고리 + 순환택배 트럭이 빙글빙글
-    const road = put(new THREE.Mesh(new THREE.RingGeometry(5.0, 6.6, 48), toon(0xe63950)), 0, 0, 0.045);
+    const road = put(new THREE.Mesh(new THREE.RingGeometry(3.0, 4.4, 48), toon(0xe63950)), 0, 0, 0.045);
     road.rotation.x = -Math.PI / 2;
     const truck = new THREE.Group();
     const box = outline(new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.6, 1.4), toon(0xffffff)), 1.04); box.position.set(-0.3, 1.1, 0); truck.add(box);
@@ -478,7 +521,7 @@ function decorateZone(world, scene, id, cx, cz, a) {
     const cab = outline(new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.1, 1.4), toon(0x3a6ff7)), 1.05); cab.position.set(1.5, 0.85, 0); truck.add(cab);
     for (const wx of [-1.1, 1.3]) for (const wz of [-.72, .72]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(.33, .33, .25, 12), toon(0x333333)); w.rotation.x = Math.PI / 2; w.position.set(wx, .33, wz); truck.add(w); }
     scene.add(truck);
-    A.push(t => { const u = t * 0.35; truck.position.set(cx + Math.cos(u) * 5.8, 0, cz + Math.sin(u) * 5.8); truck.rotation.y = -u; });
+    A.push(t => { const u = t * 0.35; truck.position.set(cx + Math.cos(u) * 3.7, 0, cz + Math.sin(u) * 3.7); truck.rotation.y = -u; });
   }
 }
 
