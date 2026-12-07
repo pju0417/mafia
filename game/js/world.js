@@ -175,7 +175,11 @@ export function buildWorld(scene, playerColors) {
     const rim = add(new THREE.Mesh(new THREE.RingGeometry(ZONE_R - 0.4, ZONE_R + 0.2, 48), toon(0xffffff)));
     rim.rotation.x = -Math.PI / 2; rim.position.set(cx, 0.035, cz);
     const lab = add(makeLabel(z.name, { size: 2.0 })); lab.position.set(cx, 8.4, cz);
-    world.zones.push({ ...z, x: cx, z: cz });
+    // 배달 목적지 표시 (구역 가운데, 초록 빛기둥 + 상자)
+    const dBeam = add(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 30, 16, 1, true), new THREE.MeshBasicMaterial({ color: 0x5cff9d, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, fog: false })));
+    dBeam.position.set(cx, 15, cz); dBeam.visible = false;
+    const dBox = add(makeLabel('📦 배달', { size: 1.1, bg: 'rgba(30,160,90,.9)' })); dBox.position.set(cx, 5.2, cz); dBox.visible = false;
+    world.zones.push({ ...z, x: cx, z: cz, dBeam, dBox });
     decorateZone(world, scene, z.id, cx, cz, a);
     const px = -Math.sin(a), pz = Math.cos(a);
     for (const s of [-1, 1]) {
@@ -283,6 +287,7 @@ export function buildWorld(scene, playerColors) {
       if (on) { r.beam.material.opacity = 0.25 + Math.abs(Math.sin(t * 5)) * 0.25; r.siren.rotation.y += dt * 6; }
       r.ring.material.opacity = on ? 0.5 + Math.abs(Math.sin(t * 6)) * 0.5 : 0;
     }
+    for (const z of world.zones) if (z.dBox.visible) z.dBox.position.y = 5.2 + Math.sin(t * 3) * 0.4;
     for (const s of world.stations) if (s.arrow.visible) { s.arrow.position.y = 4.3 + Math.sin(t * 3) * 0.35; s.arrow.rotation.y += dt * 2; }
   };
   return world;

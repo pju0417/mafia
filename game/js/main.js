@@ -280,11 +280,17 @@ function renderMissionList() {
   if (G.phase !== 'day') { el.innerHTML = ''; return; }
   const me = G.me, fake = me.role === 'bacteria';
   el.innerHTML = `<div class="ml-title">${fake ? '🦠 가짜 미션 (연기용)' : '📋 오늘의 미션'}</div>` +
-    me.missions.map(m => `<div class="ml-item ${m.done ? 'done' : ''}">${m.done ? '✅' : '⬜'} ${missionFor(world.stations[m.st]).title} <span style="color:var(--dim)">· ${world.stations[m.st].zoneName.split(' ').slice(1).join(' ')}</span></div>`).join('') +
+    me.missions.map(m => m.stage === 1 && !m.done
+      ? `<div class="ml-item deliver">📦 산소 상자 배달 → <b>${zoneOf(m.deliver).name.split(' ').slice(1).join(' ')}</b> <span style="color:var(--dim)">(2/2)</span></div>`
+      : `<div class="ml-item ${m.done ? 'done' : ''}">${m.done ? '✅' : '⬜'} ${missionFor(world.stations[m.st]).title} <span style="color:var(--dim)">· ${world.stations[m.st].zoneName.split(' ').slice(1).join(' ')}</span></div>`).join('') +
     (fake ? '<div class="ml-note">병균은 미션 게이지를 올릴 수 없어요. 수상해 보이지 않게 연기하세요!</div>' : '') +
     (!me.alive ? '<div class="ml-note">👻 유령이 되었지만 미션은 계속 도울 수 있어요</div>' : '');
   world.stations.forEach(s => { s.ring.material.opacity = 0; s.arrow.visible = false; s.beam.visible = false; });
-  for (const m of me.missions) if (!m.done) { const s = world.stations[m.st]; s.ring.material.opacity = .9; s.arrow.visible = true; s.beam.visible = true; }
+  world.zones.forEach(z => { z.dBeam.visible = z.dBox.visible = false; });
+  for (const m of me.missions) if (!m.done) {
+    if (m.stage === 1) { const z = zoneOf(m.deliver); z.dBeam.visible = z.dBox.visible = true; continue; }
+    const s = world.stations[m.st]; s.ring.material.opacity = .9; s.arrow.visible = true; s.beam.visible = true;
+  }
 }
 function showRoleCard(onClose) {
   const r = ROLES[G.me.role], bact = r.team === 'B';
@@ -326,6 +332,11 @@ function findInteract() {
     }
     for (const m of me.missions) {
       if (m.done) continue;
+      if (m.stage === 1) {
+        const z = zoneOf(m.deliver);
+        if (Math.hypot(z.x - me.pos.x, z.z - me.pos.z) < 7.5) return { kind: 'deliver', m, label: '📦 산소 상자 내려놓기' };
+        continue;
+      }
       const s = world.stations[m.st];
       if (facing(s.x, s.z, 3.2)) return { kind: 'mission', m, s, label: '📋 ' + missionFor(s).title };
     }
@@ -356,14 +367,24 @@ async function doInteract() {
   if (it.kind === 'mission') {
     G.busy = true; G.me.target = null; releaseMouse();
     $('modal').classList.remove('hidden');
-    const ok = await runMission($('modal-box'), it.s, { slow: activeDebuffs(G.players).slowMission, fake: G.me.role === 'bacteria' });
+    if (missionFor(it.s).type === 'deliver' && !it.m.deliver) it.m.deliver = pickDeliverZone();
+    const ok = await runMission($('modal-box'), it.s, { slow: activeDebuffs(G.players).slowMission, fake: G.me.role === 'bacteria', deliverTo: it.m.deliver && zoneOf(it.m.deliver).name.split(' ').slice(1).join(' ') });
     closeModal(); G.busy = false;
-    if (ok) {
+    if (ok === 'deliver') {
+      it.m.stage = 1; renderMissionList();
+      toast(`🚚 상자를 실었어요!<br><span style="font-size:1rem">초록 빛기둥이 있는 ${zoneOf(it.m.deliver).name}(으)로 배달하세요</span>`, 'good', 2400);
+    } else if (ok) {
       it.m.done = true;
       if (G.me.role !== 'bacteria') { G.missionDone++; updGauge(); toast('✅ 미션 완료! 몸 팀 게이지 상승', 'good', 1400); }
       else toast('🦠 (연기 성공) 게이지는 오르지 않아요', '', 1400);
       renderMissionList();
     }
+  } else if (it.kind === 'deliver') {
+    it.m.done = true;
+    fx.burst('heal', G.me.pos.clone().setY(1.2), 14);
+    if (G.me.role !== 'bacteria') { G.missionDone++; updGauge(); toast('✅ 배달 완료! 몸 팀 게이지 상승', 'good', 1400); }
+    else toast('🦠 (연기 성공) 게이지는 오르지 않아요', '', 1400);
+    renderMissionList();
   } else if (it.kind === 'repair') {
     G.busy = true; G.me.target = null; releaseMouse();
     const def = SABOTAGES[SAB.active.id];
@@ -375,6 +396,10 @@ async function doInteract() {
     G.nightActor.resolve(it.target.id);
   }
 }
+
+// 배달 미션 목적지: 혈관이 아닌 다른 기관
+const zoneOf = id => world.zones.find(z => z.id === id);
+const pickDeliverZone = () => rand(world.zones.filter(z => z.id !== 'vessel')).id;
 
 // ══════════════ 봇 AI ══════════════
 function botDayStart(p) { p.ai = { wait: Math.random() * 2, task: null, stuck: 0 }; }
@@ -398,10 +423,16 @@ function botDayUpdate(p, dt) {
   if (ai.wait > 0) { ai.wait -= dt; return; }
   if (ai.task && !p.target) {
     // 도착 → 미션 수행 중
-    if (ai.task.working == null) { ai.task.working = (activeDebuffs(G.players).slowMission ? 6 : 3.5) + Math.random() * 2; return; }
+    if (ai.task.working == null) { ai.task.working = ai.task.m?.stage === 1 ? 1 : (activeDebuffs(G.players).slowMission ? 10 : 6) + Math.random() * 4; return; }
     ai.task.working -= dt;
     if (ai.task.working <= 0) {
-      if (ai.task.m) { ai.task.m.done = true; if (p.role !== 'bacteria') { G.missionDone++; updGauge(); } }
+      const m = ai.task.m;
+      if (m && !m.stage && missionFor(world.stations[m.st]).type === 'deliver') { // 배달: 상자 싣고 다른 구역으로
+        m.stage = 1; m.deliver = pickDeliverZone(); const z = zoneOf(m.deliver);
+        p.target = new THREE.Vector3(z.x, 0, z.z).add(new THREE.Vector3(-z.x, 0, -z.z).normalize().multiplyScalar(4 + Math.random() * 2));
+        ai.task.working = null; return;
+      }
+      if (m) { m.done = true; if (p.role !== 'bacteria') { G.missionDone++; updGauge(); } }
       ai.task = null; ai.wait = 0.5 + Math.random() * 2;
     }
     return;
@@ -411,6 +442,7 @@ function botDayUpdate(p, dt) {
     const st = next ? world.stations[next.st] : rand(world.stations);
     const off = new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).multiplyScalar(2.2);
     ai.task = { m: next || null, working: null };
+    if (next && next.stage === 1) { const z = zoneOf(next.deliver); p.target = new THREE.Vector3(z.x * 0.92, 0, z.z * 0.92); return; }
     const dir = new THREE.Vector3(-st.x, 0, -st.z).normalize().multiplyScalar(2.2);
     p.target = new THREE.Vector3(st.x, 0, st.z).add(dir).add(off);
     if (!next) ai.task.m = null;
@@ -879,8 +911,8 @@ function drawMinimap() {
     mctx.fillRect(X(h.x) - 2.4 * k * 1.6, Z(h.z) - 2.4 * k * 1.6, 4.8 * k * 1.6, 4.8 * k * 1.6);
   }
   if (G.phase === 'day') for (const m of G.me.missions) if (!m.done) {
-    const s = world.stations[m.st], pulse = 3 + Math.abs(Math.sin(clock.elapsedTime * 4)) * 3;
-    mctx.fillStyle = '#ffd23f'; mctx.strokeStyle = '#5a2a45'; mctx.lineWidth = 1.5;
+    const s = m.stage === 1 ? zoneOf(m.deliver) : world.stations[m.st], pulse = 3 + Math.abs(Math.sin(clock.elapsedTime * 4)) * 3;
+    mctx.fillStyle = m.stage === 1 ? '#5cff9d' : '#ffd23f'; mctx.strokeStyle = '#5a2a45'; mctx.lineWidth = 1.5;
     mctx.beginPath(); mctx.arc(X(s.x), Z(s.z), pulse, 0, 7); mctx.fill(); mctx.stroke();
   }
   if (SAB.active && G.phase === 'day') { // 방해: 빨간 수리 위치

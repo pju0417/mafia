@@ -28,7 +28,7 @@ export const DEFAULT_SETTINGS = {
   bacteriaCount: 1,
   hasBodyguard: true, hasPolice: true, hasDoctor: true,
   meetingTime: 90,          // 기본 회의(토론) 시간(초)
-  dayTime: 75,              // 낮 미션 시간(초)
+  dayTime: 90,              // 낮 미션 시간(초)
   nightTurnTime: 20,        // 밤 턴당 시간(초)
   reduce: { excretory:15, digestive:15, circulatory:15, respiratory:15 },
   minMeetingTime: 30,
