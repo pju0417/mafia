@@ -3,16 +3,16 @@
 //  낮: 미션 → 밤: 보디가드→병균→경찰→의사 턴 → 아침: 회의·투표
 // ══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
-import { ROLES, CITIZEN_EFFECT, DEFAULT_SETTINGS, assignRoles, nightTurns, resolveNight, tallyVotes, checkWin, activeDebuffs, shuffle } from './rules.js';
+import { ROLES, CITIZEN_EFFECT, DEFAULT_SETTINGS, SABOTAGES, assignRoles, nightTurns, resolveNight, tallyVotes, checkWin, activeDebuffs, shuffle } from './rules.js';
 import { buildWorld, makeBall, makePuddle, makeLabel, MAP_RADIUS, PLAYER_R, ZONES, HOUSE_RING } from './world.js';
-import { runMission, missionFor } from './missions.js';
+import { runMission, runRepair, missionFor } from './missions.js';
 import { createFx } from './fx.js';
 
 // ── URL 옵션 (테스트용): ?role=police&fast=1&bact=2 ──
 const Q = new URLSearchParams(location.search);
 const FAST = Q.has('fast');
 const S = { ...DEFAULT_SETTINGS, bacteriaCount: +(Q.get('bact') || 1) };
-if (FAST) Object.assign(S, { dayTime: 25, meetingTime: 25, nightTurnTime: 12 });
+if (FAST) Object.assign(S, { dayTime: 40, meetingTime: 25, nightTurnTime: 14, sabotageFirstDelay: 4, sabotageCooldown: 12, oxygenTime: 20 });
 const ROLE_IMG = r => `assets/roles/${r}.jpg`;
 
 const NAMES = ['나', '민준', '서연', '도윤', '하은', '지호', '수아', '예준'];
@@ -30,7 +30,7 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
 const scene = new THREE.Scene();
 const FOG_DAY = new THREE.Color(0xffe6ee), FOG_NIGHT = new THREE.Color(0x1d1a45);
-scene.fog = new THREE.Fog(FOG_DAY.clone(), 50, 130);
+scene.fog = new THREE.Fog(FOG_DAY.clone(), 60, 170);
 const EYE = 1.35; // 1인칭 눈높이
 const camera = new THREE.PerspectiveCamera(72, 1, 0.1, 600);
 camera.rotation.order = 'YXZ';
@@ -48,11 +48,15 @@ const world = buildWorld(scene, COLORS);
 const fx = createFx(scene);
 
 // 환경(낮/밤/회의) 전환: night 값을 부드럽게 바꿈
-const ENV = { night: 0, target: 0, fogNear: 50, fogFar: 130 };
+const ENV = { night: 0, target: 0, fogNear: 60, fogFar: 170 };
 function setEnv(mode) {
   const d = activeDebuffs(G.players);
   if (mode === 'night') { ENV.target = 1; ENV.fogNear = 12; ENV.fogFar = 55; }
-  else { ENV.target = 0; ENV.fogNear = (mode === 'day' && d.lowVision) ? 4 : 50; ENV.fogFar = (mode === 'day' && d.lowVision) ? 18 : 130; }
+  else {
+    ENV.target = 0; ENV.fogNear = 60; ENV.fogFar = 170;
+    if (mode === 'day' && d.lowVision) { ENV.fogNear = 4; ENV.fogFar = 18; }
+    if (mode === 'day' && SAB.active?.id === 'vision' && G.me.role !== 'bacteria') { ENV.fogNear = 1.5; ENV.fogFar = 11; } // 병균은 잘 보임
+  }
 }
 function updEnv(dt) {
   ENV.night += (ENV.target - ENV.night) * Math.min(1, dt * 1.5);
@@ -104,7 +108,7 @@ function setupPlayers() {
     plate.position.copy(h.door).lerp(new THREE.Vector3(h.x, 0, h.z), 0.35).setY(3.6); scene.add(plate);
   }
   const goodCount = G.players.filter(p => p.role !== 'bacteria').length;
-  G.missionTarget = goodCount * 2 * 3; // 몸 팀 전원이 약 3일 동안 미션을 하면 100%
+  G.missionTarget = goodCount * S.missionsPerPlayer * 3; // 몸 팀 전원이 약 3일 동안 미션을 하면 100%
   G.players.forEach(p => placeAtHouse(p));
 }
 function makeHouseLabel(p) { return makeLabel('🏠 ' + p.name, { size: 1.0, bg: CSS(p.color) + 'cc' }); }
@@ -122,6 +126,7 @@ addEventListener('keydown', e => {
   if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
   keys[e.code] = true;
   if ((e.code === 'KeyE' || e.code === 'Space') && !e.repeat) { e.preventDefault(); doInteract(); }
+  if (e.code === 'KeyQ' && !e.repeat && G.controlsOn) openSabMenu();
 });
 addEventListener('keyup', e => { keys[e.code] = false; });
 const canLook = () => (G.controlsOn && !G.busy) || (G.phase === 'meeting' && $('modal').classList.contains('hidden'));
@@ -177,6 +182,7 @@ function speedOf(p) {
   const d = activeDebuffs(G.players);
   let s = 7.5;
   if (G.phase === 'day' && d.slowMove) s *= 0.7;
+  if (G.phase === 'day' && SAB.active?.id === 'slow' && p.role !== 'bacteria') s *= 0.5;
   if (G.phase === 'day' && world.puddles.some(q => Math.hypot(q.x - p.pos.x, q.z - p.pos.z) < q.r)) s *= 0.45;
   return s;
 }
@@ -314,6 +320,10 @@ function findInteract() {
   const me = G.me;
   if (G.busy || !G.controlsOn) return null;
   if (G.phase === 'day') {
+    if (SAB.active && me.alive) {
+      const def = SABOTAGES[SAB.active.id], r = world.repairs[def.zone];
+      if (facing(r.x, r.z, 3.4)) return { kind: 'repair', label: '🔧 ' + def.fix, red: true };
+    }
     for (const m of me.missions) {
       if (m.done) continue;
       const s = world.stations[m.st];
@@ -354,6 +364,13 @@ async function doInteract() {
       else toast('🦠 (연기 성공) 게이지는 오르지 않아요', '', 1400);
       renderMissionList();
     }
+  } else if (it.kind === 'repair') {
+    G.busy = true; G.me.target = null; releaseMouse();
+    const def = SABOTAGES[SAB.active.id];
+    $('modal').classList.remove('hidden');
+    const ok = await runRepair($('modal-box'), def, c => { G.repairCancel = c; }, () => !SAB.active || SAB.active.id !== def.id);
+    G.repairCancel = null; closeModal(); G.busy = false;
+    if (ok && SAB.active && SAB.active.id === def.id) endSabotage(G.me);
   } else if (it.kind === 'door' && G.nightActor) {
     G.nightActor.resolve(it.target.id);
   }
@@ -363,6 +380,21 @@ async function doInteract() {
 function botDayStart(p) { p.ai = { wait: Math.random() * 2, task: null, stuck: 0 }; }
 function botDayUpdate(p, dt) {
   const ai = p.ai;
+  if (ai.repair) { // 방해 고치러 가기
+    if (!SAB.active || SAB.active.id !== ai.repair.id) { ai.repair = null; ai.task = null; p.target = null; ai.wait = 0.5 + Math.random(); return; }
+    if (ai.repair.delay > 0) ai.repair.delay -= dt; // 알아채기 전에는 하던 일 계속
+    else {
+      const r = world.repairs[SABOTAGES[ai.repair.id].zone];
+      const spot = () => new THREE.Vector3(r.x, 0, r.z).add(new THREE.Vector3(-r.x, 0, -r.z).normalize().multiplyScalar(2.3)).add(new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5));
+      if (!ai.repair.going) { ai.repair.going = true; ai.task = null; p.target = spot(); }
+      if (ai.stuck > 1.2) { p.target = p.pos.clone().add(new THREE.Vector3(Math.random() - .5, 0, Math.random() - .5).multiplyScalar(8)); ai.repair.detour = true; ai.stuck = 0; }
+      if (!p.target) {
+        if (ai.repair.detour) { ai.repair.detour = false; p.target = spot(); }
+        else if ((ai.repair.work -= dt) <= 0) endSabotage(p);
+      }
+      return;
+    }
+  }
   if (ai.wait > 0) { ai.wait -= dt; return; }
   if (ai.task && !p.target) {
     // 도착 → 미션 수행 중
@@ -404,6 +436,77 @@ function botNightChoice(role, actor) {
   if (role === 'doctor') return Math.random() < 0.35 ? actor.id : rand(others).id;
 }
 
+// ══════════════ 병균의 방해 (사보타주) ══════════════
+const SAB = { active: null, readyAt: 0 };
+function canSabotage(p) {
+  return G.phase === 'day' && p.alive && p.role === 'bacteria' && !SAB.active && performance.now() >= SAB.readyAt && timeLeft() > 12;
+}
+function startSabotage(id, by) {
+  const def = SABOTAGES[id];
+  SAB.active = { id, by: by.id, end: def.critical ? performance.now() + S.oxygenTime * 1000 : null };
+  world.repairs[def.zone].alarm = true;
+  setEnv('day');
+  toast(`🚨 ${def.icon} ${def.name}!<br><span style="font-size:1rem">${def.desc}<br>🔧 ${world.zones.find(z => z.id === def.zone).name.split(' ').slice(1).join(' ')}의 수리 기계로 가세요</span>`, 'bad', 3200);
+  // 몸 팀 컴퓨터 1~2명이 잠시 뒤 알아채고 고치러 감 (가까운 순)
+  const r = world.repairs[def.zone];
+  const helpers = alive().filter(q => q.isBot && q.role !== 'bacteria').sort((a, b) => a.pos.distanceTo(new THREE.Vector3(r.x, 0, r.z)) - b.pos.distanceTo(new THREE.Vector3(r.x, 0, r.z)));
+  helpers.slice(0, def.critical ? 2 : 1).forEach((q, i) => { q.ai.repair = { id, delay: (FAST ? 2 : 5) + i * 4 + Math.random() * 5, work: 2.5 + Math.random() }; });
+  updSabUI();
+}
+function endSabotage(by, silent = false) {
+  if (!SAB.active) return;
+  const def = SABOTAGES[SAB.active.id];
+  world.repairs[def.zone].alarm = false;
+  SAB.active = null;
+  SAB.readyAt = performance.now() + S.sabotageCooldown * 1000;
+  if (G.phase === 'day') setEnv('day');
+  if (!silent && by) toast(`✅ ${josa(by === G.me ? '내' : by.name, '이', '가')} ${def.fix}에 성공했습니다!`, 'good', 1800);
+  updSabUI();
+}
+function sabotageTick() {
+  const now = performance.now();
+  if (SAB.active?.end && now > SAB.active.end) { // 산소 부족을 못 고침 → 게이지 감소
+    const lost = Math.round(G.missionTarget * S.oxygenPenalty);
+    G.missionDone = Math.max(0, G.missionDone - lost); updGauge();
+    endSabotage(null, true);
+    toast(`💨 산소 공급 실패!<br><span style="font-size:1rem">몸 팀 미션 게이지가 ${Math.round(S.oxygenPenalty * 100)}% 줄었습니다</span>`, 'bad', 2800);
+  }
+  // 컴퓨터 병균: 가끔 방해
+  for (const b of alive().filter(p => p.isBot && p.role === 'bacteria')) {
+    if (canSabotage(b) && Math.random() < 0.2 / 6) startSabotage(rand(Object.keys(SABOTAGES)), b); // 약 6초에 한 번꼴 20%
+  }
+  updSabUI();
+}
+function updSabUI() {
+  const btn = $('sab-btn'), al = $('alarm');
+  const mine = G.phase === 'day' && G.me && G.me.role === 'bacteria' && G.me.alive;
+  btn.style.display = mine ? 'block' : 'none';
+  if (mine) {
+    const wait = Math.ceil((SAB.readyAt - performance.now()) / 1000);
+    btn.disabled = !canSabotage(G.me);
+    btn.innerHTML = SAB.active ? '🦠 방해 중' : wait > 0 ? `🦠 방해<br><small>${wait}초</small>` : timeLeft() <= 12 ? '🦠 방해<br><small>곧 밤</small>' : '🦠 방해<br><small>[Q]</small>';
+  }
+  if (SAB.active && G.phase === 'day') {
+    const def = SABOTAGES[SAB.active.id];
+    const left = SAB.active.end ? ' ' + fmt((SAB.active.end - performance.now()) / 1000) : '';
+    al.innerHTML = `🚨 ${def.icon} ${def.name}${left} · 🔧 ${world.zones.find(z => z.id === def.zone).icon} 수리 기계로!`;
+    al.style.display = 'block';
+    $('vignette').classList.toggle('on', !!def.critical);
+  } else { al.style.display = 'none'; $('vignette').classList.remove('on'); }
+}
+function openSabMenu() {
+  if (!canSabotage(G.me) || G.busy) return;
+  G.busy = true; releaseMouse();
+  openModal(`<div class="modal-title">🦠 어떤 방해를 할까요?</div>
+    <div class="modal-sub">몸 팀은 해당 구역의 🔧 수리 기계에서 고칠 수 있어요. 방해가 끝나면 ${S.sabotageCooldown}초 뒤 다시 쓸 수 있어요.</div>
+    <div class="sab-list">${Object.values(SABOTAGES).map(d => `<button class="sab-item" data-id="${d.id}"><span class="si">${d.icon}</span><b>${d.name}</b><small>${d.desc}</small></button>`).join('')}</div>
+    <div class="modal-actions"><button class="btn-s" id="sab-cancel">취소</button></div>`);
+  const done = () => { closeModal(); G.busy = false; };
+  $('modal-box').querySelectorAll('.sab-item').forEach(b => b.onclick = () => { done(); if (canSabotage(G.me)) startSabotage(b.dataset.id, G.me); });
+  $('sab-cancel').onclick = done;
+}
+$('sab-btn').addEventListener('click', openSabMenu);
+
 // ══════════════ 페이즈: 낮 ══════════════
 async function dayPhase() {
   G.phase = 'day';
@@ -411,24 +514,28 @@ async function dayPhase() {
   setEnv('day'); flash.intensity = 0;
   const d = activeDebuffs(G.players);
   if (d.puddles && world.puddles.length === 0) {
-    for (let i = 0; i < 12; i++) { const a = Math.random() * Math.PI * 2, r = 10 + Math.random() * 30; world.puddles.push(makePuddle(scene, Math.cos(a) * r, Math.sin(a) * r)); }
+    for (let i = 0; i < 20; i++) { const a = Math.random() * Math.PI * 2, r = 12 + Math.random() * (MAP_RADIUS - 20); world.puddles.push(makePuddle(scene, Math.cos(a) * r, Math.sin(a) * r)); }
   }
-  // 미션 배정 (매일 2개씩)
+  // 미션 배정 (매일 S.missionsPerPlayer개씩)
   for (const p of G.players) {
-    const picks = shuffle(world.stations.map(s => s.idx)).slice(0, 2);
+    const picks = shuffle(world.stations.map(s => s.idx)).slice(0, S.missionsPerPlayer);
     p.missions = picks.map(st => ({ st, done: false }));
     if (p.isBot) botDayStart(p);
   }
   G.players.forEach(placeAtHouse);
   refreshVisibility(); renderMissionList(); updDebuffs(); updGauge();
   G.controlsOn = true;
+  SAB.active = null; SAB.readyAt = performance.now() + S.sabotageFirstDelay * 1000; updSabUI();
   toast(`☀️ ${G.day}일차 낮<br><span style="font-size:1rem">미션을 수행하세요! 낮에는 아무도 공격할 수 없어요</span>`, '', 2600);
   startTimer(S.dayTime);
   while (timeLeft() > 0) {
     await sleep(200);
+    sabotageTick();
     if (G.missionDone >= G.missionTarget) break;
   }
+  if (G.repairCancel) G.repairCancel();
   if (G.busy) { closeModal(); G.busy = false; }
+  endSabotage(null, true);
   G.controlsOn = false; G.me.target = null; releaseMouse();
   world.stations.forEach(s => { s.ring.material.opacity = 0; s.arrow.visible = false; s.beam.visible = false; });
   $('mission-list').innerHTML = ''; $('debuffs').innerHTML = '';
@@ -449,6 +556,7 @@ function cover(show, { ico = '🌙', title = '', sub = '', timer = '' } = {}) {
 }
 async function nightPhase() {
   G.phase = 'night';
+  updSabUI();
   setPhaseChip(`🌙 ${G.day}일차 밤`);
   G.na = { guard: null, attack: null, attackBlocked: false, investigate: null, heal: null };
   G.players.forEach(placeAtHouse);
@@ -742,7 +850,7 @@ async function gameLoop() {
   // 역할 확인
   openModal(`<div class="modal-title">🦠 우리 몸 마피아 3D</div>
     <div class="modal-sub">8명이 함께하는 시제품입니다 (나 + 컴퓨터 7명)<br>
-    ☀️ 낮: 인체 맵을 돌아다니며 미션 수행<br>🌙 밤: 💪보디가드 → 🦠병균 → 👁️경찰 → 🛡️의사 순서로 눈을 뜨고 직접 집에 찾아가 행동<br>🌅 아침: 회의하고 투표</div>
+    ☀️ 낮: 인체 맵을 돌아다니며 미션 수행 (병균은 🚨 방해 가능)<br>🌙 밤: 💪보디가드 → 🦠병균 → 👁️경찰 → 🛡️의사 순서로 눈을 뜨고 직접 집에 찾아가 행동<br>🌅 아침: 회의하고 투표</div>
     <div class="modal-actions"><button class="btn-p" id="st-go">내 역할 확인하기 🎴</button></div>`);
   await new Promise(r => $('st-go').onclick = r);
   await new Promise(r => showRoleCard(r));
@@ -775,6 +883,11 @@ function drawMinimap() {
     mctx.fillStyle = '#ffd23f'; mctx.strokeStyle = '#5a2a45'; mctx.lineWidth = 1.5;
     mctx.beginPath(); mctx.arc(X(s.x), Z(s.z), pulse, 0, 7); mctx.fill(); mctx.stroke();
   }
+  if (SAB.active && G.phase === 'day') { // 방해: 빨간 수리 위치
+    const r = world.repairs[SABOTAGES[SAB.active.id].zone], pulse = 4 + Math.abs(Math.sin(clock.elapsedTime * 6)) * 4;
+    mctx.fillStyle = '#ff2244'; mctx.strokeStyle = '#fff'; mctx.lineWidth = 2;
+    mctx.beginPath(); mctx.arc(X(r.x), Z(r.z), pulse, 0, 7); mctx.fill(); mctx.stroke();
+  }
   // 나 (화살표)
   const mx = X(G.me.pos.x), mz = Z(G.me.pos.z);
   mctx.save(); mctx.translate(mx, mz); mctx.rotate(-G.yaw);
@@ -786,7 +899,7 @@ function drawMinimap() {
 const clock = new THREE.Clock();
 let mmTick = 0;
 function frame() {
-  const dt = Math.min(0.05, clock.getDelta()), t = clock.elapsedTime;
+  const dt = Math.min(0.1, clock.getDelta()), t = clock.elapsedTime;
   world.update(t, dt); fx.update(dt); updEnv(dt);
   if (G.me) {
     if (G.phase === 'day') for (const p of G.players) { if (p.isBot && p.alive) botDayUpdate(p, dt); }
@@ -815,10 +928,11 @@ function frame() {
     mm.style.display = G.phase === 'meeting' ? 'none' : '';
     if ((mmTick += dt) > 0.1) { mmTick = 0; drawMinimap(); }
     if (G.timerEl) G.timerEl.textContent = fmt(timeLeft());
+    if (G.phase === 'day' && (mmTick === 0)) updSabUI();
     if (G.phase === 'night' && G.nightActor) $('hud-timer').textContent = fmt(timeLeft());
   } else {
     // 시작 화면: 맵 위를 천천히 도는 카메라
-    camera.position.set(Math.cos(t * 0.1) * 30, 14, Math.sin(t * 0.1) * 30); camera.lookAt(0, 2, 0);
+    camera.position.set(Math.cos(t * 0.1) * 52, 24, Math.sin(t * 0.1) * 52); camera.lookAt(0, 2, 0);
   }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -827,4 +941,4 @@ frame();
 gameLoop();
 
 // 디버그용 노출
-window.__G = G; window.__W = world;
+window.__G = G; window.__W = world; window.__SAB = { SAB, startSabotage };

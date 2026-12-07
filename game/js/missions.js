@@ -33,6 +33,39 @@ export const QUIZ = [
   { q:'방광은 오줌을 만드는 기관이다.', a:false },
 ];
 
+/**
+ * 🔧 방해 고치기: 수리 기계를 꾹 눌러 고침.
+ * onCancel(fn): 바깥에서 닫을 수 있게 취소 함수를 넘겨줌
+ * gone(): 다른 사람이 먼저 고쳤으면 true
+ */
+export function runRepair(box, def, onCancel, gone) {
+  return new Promise(resolve => {
+    let done = false;
+    const need = 3000;
+    box.innerHTML = `<div class="modal-title">🔧 ${def.fix}</div><div class="modal-sub">${def.icon} ${def.name} 고치는 중 · 끝까지 누르고 있으세요</div>
+      <button class="mg-hold repair" id="mg-hold">🔧 꾹 누르기</button><div class="mg-bar"><div id="mg-fill" style="background:#ff4d6d"></div></div><div class="mg-msg" id="mg-msg"></div>
+      <div class="modal-actions"><button class="btn-s" id="mg-close">닫기</button></div>`;
+    const btn = box.querySelector('#mg-hold'), fill = box.querySelector('#mg-fill'), msg = box.querySelector('#mg-msg');
+    let t = 0, holding = false, last = performance.now(), raf;
+    const finish = ok => { if (done) return; done = true; cancelAnimationFrame(raf); window.removeEventListener('pointerup', off); window.removeEventListener('keydown', key); window.removeEventListener('keyup', key); resolve(ok); };
+    const tick = now => {
+      const dt = now - last; last = now;
+      if (gone()) { msg.textContent = '다른 사람이 먼저 고쳤어요!'; setTimeout(() => finish(false), 700); return; }
+      t = holding ? Math.min(need, t + dt) : Math.max(0, t - dt * 0.6);
+      fill.style.width = (t / need * 100) + '%';
+      if (t >= need) { msg.textContent = '✅ 수리 완료!'; setTimeout(() => finish(true), 400); return; }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    const on = e => { e.preventDefault(); holding = true; }, off = () => { holding = false; };
+    btn.addEventListener('pointerdown', on); window.addEventListener('pointerup', off);
+    const key = e => { if (e.code === 'Space' || e.code === 'KeyE') { holding = e.type === 'keydown'; e.preventDefault(); } };
+    window.addEventListener('keydown', key); window.addEventListener('keyup', key);
+    box.querySelector('#mg-close').onclick = () => finish(false);
+    onCancel(() => finish(false));
+  });
+}
+
 export function missionFor(station) {
   return ZONE_MISSIONS[station.zone][station.idx % 2];
 }

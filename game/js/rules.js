@@ -4,7 +4,7 @@
 // ══════════════════════════════════════════════════════════════
 
 export const ROLES = {
-  bacteria:    { id:'bacteria',    name:'병균',     alias:'마피아',   icon:'🦠', team:'B', desc:'우리 몸에 침투한 적! 밤마다 기관 한 명의 집에 몰래 들어가 공격하세요.', ability:'밤: 집에 들어가 공격 (보디가드가 지키면 실패)' },
+  bacteria:    { id:'bacteria',    name:'병균',     alias:'마피아',   icon:'🦠', team:'B', desc:'우리 몸에 침투한 적! 밤마다 기관 한 명의 집에 몰래 들어가 공격하세요.', ability:'밤: 집에 들어가 공격 (보디가드가 지키면 실패) · 낮: 🚨 방해(사보타주)' },
   bodyguard:   { id:'bodyguard',   name:'뼈와근육', alias:'보디가드', icon:'💪', team:'G', desc:'몸을 지탱하고 보호합니다. 밤마다 가장 먼저 눈을 떠 한 명의 집 문 앞을 지킵니다.', ability:'밤: 한 집 문 앞을 지킴 (병균 출입 차단)' },
   police:      { id:'police',      name:'감각기관', alias:'경찰',     icon:'👁️', team:'G', desc:'자극을 감지합니다. 밤마다 의심 가는 사람의 집에 들어가 병균인지 조사합니다.', ability:'밤: 집에 들어가 병균 여부 조사' },
   doctor:      { id:'doctor',      name:'면역력',   alias:'의사',     icon:'🛡️', team:'G', desc:'병을 스스로 낫게 합니다. 밤마다 나를 살리거나, 다른 사람의 집에 가서 치료합니다.', ability:'밤: 나를 살린다 / 다른 사람 집에 가서 치료' },
@@ -32,7 +32,22 @@ export const DEFAULT_SETTINGS = {
   nightTurnTime: 20,        // 밤 턴당 시간(초)
   reduce: { excretory:15, digestive:15, circulatory:15, respiratory:15 },
   minMeetingTime: 30,
-  missionsPerPlayer: 3,
+  missionsPerPlayer: 3,     // 하루에 받는 미션 수
+  // 병균의 낮 방해(사보타주)
+  sabotageFirstDelay: 12,   // 낮이 시작되고 처음 방해까지 기다리는 시간(초)
+  sabotageCooldown: 35,     // 방해가 끝난 뒤 다음 방해까지(초)
+  oxygenTime: 40,           // 산소 부족: 고쳐야 하는 제한 시간(초)
+  oxygenPenalty: 0.1,       // 산소 부족을 못 고치면 깎이는 미션 게이지 비율
+};
+
+// 병균의 낮 방해: 해당 기관 구역의 🔧 수리 기계에서 누구나 고칠 수 있음
+export const SABOTAGES = {
+  oxygen: { id:'oxygen', zone:'lungs',  icon:'🌬️', name:'산소 부족', fix:'산소 공급 복구', critical:true,
+            desc:'제한 시간 안에 폐 수리 기계를 고치지 못하면 몸 팀 미션 게이지가 깎여요' },
+  vision: { id:'vision', zone:'brain',  icon:'🧠', name:'시야 흐림', fix:'감각 신호 복구',
+            desc:'몸 팀의 시야가 아주 좁아져요 (병균은 잘 보여요)' },
+  slow:   { id:'slow',   zone:'vessel', icon:'💓', name:'혈관 막힘', fix:'막힌 혈관 뚫기',
+            desc:'몸 팀의 이동 속도가 느려져요 (병균은 그대로)' },
 };
 
 export function shuffle(a, rnd = Math.random) {
