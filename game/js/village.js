@@ -94,6 +94,7 @@ const BUILDINGS = {
   excretory: { name: '💧 맑은물 정수장', wall: 0xdcf1ff, roof: 0x4ea8de },
   bone:      { name: '🏋️ 튼튼 체육관', wall: 0xf5f3ea, roof: 0xf4a261 },
   vessel:    { name: '📮 순환 우체국', wall: 0xffe4e1, roof: 0xd62828 },
+  immune:    { name: '🛡️ 면역 요새', wall: 0xf4fbff, roof: 0x4cc9f0, dome: true },
 };
 export function makeZoneBuilding(world, scene, id, cx, cz, a, color = 0xffd6e0, name = '') {
   const B = BUILDINGS[id], W = 7, H = 4.2, D = 5;
@@ -181,6 +182,7 @@ const ORGAN_MODELS = {
   excretory: [{ file: 'b_kidney', size: 13.5 }],
   bone:      [{ file: 'b_bone_muscle', size: 14 }],
   vessel:    [{ file: 'b_heart', size: 13.5 }],
+  immune:    [{ file: 'b_immune', size: 13.5 }],
 };
 
 // ── 🚪 건물 안 미션 방 ──
@@ -257,20 +259,6 @@ export function makeBrainPlaza(world, scene, onLoaded) {
     holder.traverse(o => { if (o.isMesh) { o.material.transparent = on; o.material.opacity = on ? 0.28 : 1; o.material.depthWrite = !on; o.material.needsUpdate = true; } });
   };
   return holder;
-}
-
-/** 🛡️ 면역 요새: 의사(면역력)의 상징 건물. 구역 사이 빈 들판에 세움 */
-export function makeImmuneFort(world, scene, angleDeg, r) {
-  const a = THREE.MathUtils.degToRad(angleDeg);
-  const x = Math.cos(a) * r, z = Math.sin(a) * r;
-  const holder = new THREE.Group();
-  holder.position.set(x, 0, z);
-  holder.rotation.y = Math.atan2(-x, -z); // 마을 가운데를 봄
-  scene.add(holder);
-  world.colliders.push({ x, z, r: 6.5 });
-  const lab = makeLabel('🛡️ 면역 요새', { size: 1.6, bg: 'rgba(40,110,200,.85)' }); lab.position.y = 15; holder.add(lab);
-  placeModel(holder, 'b_immune', 14, organMat).catch(e => { console.warn('면역 요새 모델을 못 불러옴', e); lab.visible = false; });
-  return { x, z, group: holder };
 }
 
 // ── 가로등 (밤에 켜짐) ──

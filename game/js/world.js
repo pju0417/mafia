@@ -2,7 +2,7 @@
 //  3D 월드 (밝고 귀여운 만화풍): 인체 맵, 집, 미션 스테이션, 공 캐릭터
 // ══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
-import { grassTexture, cobbleTexture, makeFountain, makeStump, makeZoneBuilding, makeLamp, makeTree, makePine, makeBush, makeFlowers, makeClouds, fence, makeImmuneFort, makeBrainPlaza } from './village.js';
+import { grassTexture, cobbleTexture, makeFountain, makeStump, makeZoneBuilding, makeLamp, makeTree, makePine, makeBush, makeFlowers, makeClouds, fence, makeBrainPlaza } from './village.js';
 
 export const MAP_RADIUS = 90;  // (v9) 76 → 90 맵 키움
 export const HOUSE_RING = 32;
@@ -64,6 +64,7 @@ export const ZONES = [
   { id:'excretory', name:'🌊 콩팥 · 배설실',        color:0xfff0a0, angle: 90, icon:'💧' },
   { id:'bone',      name:'💪 뼈·근육 훈련장',       color:0xf2f2f2, angle:150, icon:'🦴' },
   { id:'vessel',    name:'💓 혈관 · 순환택배',      color:0xffb3b3, angle:210, icon:'🚚' },
+  { id:'immune',    name:'🛡️ 면역 요새',            color:0xa8e6ff, angle:240, icon:'🛡️' },
 ];
 
 // ── 하늘 ──
@@ -211,9 +212,6 @@ export function buildWorld(scene, playerColors) {
     }
     if (['lungs', 'brain', 'vessel'].includes(z.id)) { const rp = room.local(-3.4, 1.4); world.repairs[z.id] = makeRepair(world, scene, rp.x, rp.z, a); } // 수리 기계도 방 안
   }
-
-  // ── 🛡️ 면역 요새 (혈관 구역과 폐 구역 사이 바깥 들판) ──
-  world.immune = makeImmuneFort(world, scene, 240, ZONE_RING + 10);
 
   // ── 집 (플레이어 색 지붕) ──
   const n = playerColors.length;
@@ -511,6 +509,17 @@ function decorateZone(world, scene, id, cx, cz, a) {
     // 트램펄린
     const tr = put(outline(new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 0.3, 24), toon(0x4cc9f0))), 3.2, -2.6, 0.3);
     A.push(t => { b1.position.y = 3.2 + Math.sin(t * 1.5) * 0.3; tr.scale.y = 1 + Math.abs(Math.sin(t * 4)) * 0.6; });
+  } else if (id === 'immune') {
+    // 커다란 방패 + 둥둥 떠다니는 Y자 항체
+    const sh = hideLater(put(makeShield(), 5, 0, 2.6)); sh.rotation.y = face + Math.PI; sh.scale.setScalar(1.3);
+    const abs = [];
+    for (let i = 0; i < 6; i++) {
+      const y = new THREE.Group(), m = toon([0x4cc9f0, 0xffd23f, 0x80ed99][i % 3]);
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.6, 6), m); stem.position.y = -0.3; y.add(stem);
+      for (const sx of [-1, 1]) { const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.55, 6), m); arm.position.set(sx * 0.18, 0.2, 0); arm.rotation.z = -sx * 0.6; y.add(arm); }
+      hideLater(put(y, 4 + (i % 3) * 0.8, (i - 2.5) * 1.1, 2 + (i % 2) * 1.4)); abs.push([y, y.position.y, i]);
+    }
+    A.push(t => abs.forEach(([y, h, i]) => { y.position.y = h + Math.sin(t * 1.5 + i) * 0.3; y.rotation.y = t * 0.8 + i; }));
   } else if (id === 'vessel') {
     // 빨간 도로 고리 + 순환택배 트럭이 빙글빙글
     const road = put(new THREE.Mesh(new THREE.RingGeometry(3.0, 4.4, 48), toon(0xe63950)), 0, 0, 0.045);

@@ -44,6 +44,24 @@ export const ZONE_MISSIONS = {
   vessel: [
     { type:'deliver', title:'산소 상자 배달하기 (2단계)' },
     { type:'order', title:'온몸 순환 (혈액의 길)', items:['좌심실','대동맥','온몸','대정맥','우심방'], decoys:['폐동맥','기관'] } ],
+  immune: [
+    { type:'filter', title:'백혈구 출동! 병균만 잡기', need:7,
+      intro:'혈액 속에 병균이 숨어 들어왔어요. <b style="color:#ffd23f">병균 🦠만</b> 눌러 잡으세요! 우리 몸에 필요한 것(적혈구·영양소·물)을 누르면 감점',
+      kinds:[ { e:'🦠', t:'병균', bad:true }, { e:'🦠', t:'병균', bad:true }, { e:'🔴', t:'적혈구' }, { e:'🟡', t:'영양소' }, { e:'💧', t:'물' } ],
+      hitMsg:'⭕ 백혈구가 병균을 물리쳤어요!', winMsg:'✅ 병균을 모두 물리쳤어요!',
+      tip:'혈액 속 백혈구는 몸에 들어온 병균과 싸워요' },
+    { type:'classify', title:'병을 막는 생활 습관', rounds:7,
+      prompt:'병균을 막아 주는 습관일까요? (←/→ 키도 돼요)',
+      choices:[ { id:'good', label:'🛡️ 병을 막아요' }, { id:'bad', label:'🦠 병균이 좋아해요' } ],
+      pool:[
+        { show:'🧼', sub:'밖에서 돌아오면 손 씻기', ans:'good' }, { show:'🤧', sub:'기침할 때 옷소매로 가리기', ans:'good' },
+        { show:'🥗', sub:'음식을 골고루 먹기', ans:'good' }, { show:'😴', sub:'밤에 일찍 충분히 자기', ans:'good' },
+        { show:'🏃', sub:'꾸준히 운동하기', ans:'good' }, { show:'🪥', sub:'밥 먹고 이 닦기', ans:'good' },
+        { show:'🍪', sub:'손 안 씻고 간식 먹기', ans:'bad' }, { show:'👀', sub:'더러운 손으로 눈 비비기', ans:'bad' },
+        { show:'🤢', sub:'상한 음식 먹기', ans:'bad' }, { show:'🎮', sub:'밤늦게까지 게임하기', ans:'bad' },
+        { show:'🥤', sub:'친구와 컵 같이 쓰기', ans:'bad' },
+      ],
+      tip:'손 씻기·고른 식사·충분한 잠은 몸이 병균을 이겨 내도록 도와요' } ],
 };
 
 export const QUIZ = [
@@ -173,10 +191,10 @@ export function runMission(box, station, opts = {}) {
     // ── 콩팥 필터: 흘러가는 것들 중 노폐물만 골라 누르기 ──
     } else if (m.type === 'filter') {
       const need = m.need + (opts.slow ? 2 : 0);
-      box.innerHTML = head + `<div class="modal-sub" style="margin-bottom:6px">혈액이 흘러가요. <b style="color:#ffd23f">노폐물 🟤만</b> 눌러서 걸러내세요! 필요한 것(적혈구·영양소·물)을 누르면 감점</div>
+      box.innerHTML = head + `<div class="modal-sub" style="margin-bottom:6px">${m.intro || '혈액이 흘러가요. <b style="color:#ffd23f">노폐물 🟤만</b> 눌러서 걸러내세요! 필요한 것(적혈구·영양소·물)을 누르면 감점'}</div>
         <div class="mg-stream" id="mg-area"></div><div id="mg-count" class="mg-count"></div>${bar}<div class="mg-msg" id="mg-msg"></div>` + foot;
       const area = box.querySelector('#mg-area');
-      const KINDS = [ { e:'🟤', t:'노폐물', bad:true }, { e:'🟤', t:'노폐물', bad:true }, { e:'🔴', t:'적혈구' }, { e:'🟡', t:'영양소' }, { e:'💧', t:'물' } ];
+      const KINDS = m.kinds || [ { e:'🟤', t:'노폐물', bad:true }, { e:'🟤', t:'노폐물', bad:true }, { e:'🔴', t:'적혈구' }, { e:'🟡', t:'영양소' }, { e:'💧', t:'물' } ];
       let n = 0, items = [], last = performance.now(), spawnIn = 0, raf, over = false;
       const tick = now => {
         if (over) return;
@@ -189,7 +207,7 @@ export function runMission(box, station, opts = {}) {
           el.style.top = it.y + '%';
           el.onclick = () => {
             if (it.dead) return; it.dead = true; el.classList.add('gone'); later(() => el.remove(), 250);
-            if (k.bad) { n++; progress(n, need); say('⭕ 노폐물을 걸렀어요!', true); if (n >= need) { over = true; win('✅ 깨끗한 혈액이 되었어요!'); } }
+            if (k.bad) { n++; progress(n, need); say(m.hitMsg || '⭕ 노폐물을 걸렀어요!', true); if (n >= need) { over = true; win(m.winMsg || '✅ 깨끗한 혈액이 되었어요!'); } }
             else { n = Math.max(0, n - 1); progress(n, need); say(`❌ ${k.t}은(는) 몸에 필요해요! (-1)`); }
           };
           area.appendChild(el); items.push(it);
