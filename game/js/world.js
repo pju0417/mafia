@@ -2,7 +2,7 @@
 //  3D 월드 (밝고 귀여운 만화풍): 인체 맵, 집, 미션 스테이션, 공 캐릭터
 // ══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
-import { grassTexture, cobbleTexture, makeFountain, makeStump, makeZoneBuilding, makeLamp, makeTree, makePine, makeBush, makeFlowers, makeClouds, fence } from './village.js';
+import { grassTexture, cobbleTexture, makeFountain, makeStump, makeZoneBuilding, makeLamp, makeTree, makePine, makeBush, makeFlowers, makeClouds, fence, makeImmuneFort } from './village.js';
 
 export const MAP_RADIUS = 76;
 export const HOUSE_RING = 26;
@@ -92,7 +92,7 @@ function makeStars() {
   return new THREE.Points(g, new THREE.PointsMaterial({ color: 0xfff6c8, size: 1.8, sizeAttenuation: false, transparent: true, opacity: 0, fog: false }));
 }
 export function buildWorld(scene, playerColors) {
-  const world = { houses: [], stations: [], zones: [], puddles: [], colliders: [], anims: [], repairs: {}, lampMats: [], night: 0 };
+  const world = { houses: [], stations: [], zones: [], puddles: [], colliders: [], anims: [], repairs: {}, lampMats: [], organProps: {}, night: 0 };
   const add = (m, parent = scene) => { parent.add(m); return m; };
 
   // 하늘, 별
@@ -205,6 +205,9 @@ export function buildWorld(scene, playerColors) {
     }
     if (['lungs', 'brain', 'vessel'].includes(z.id)) world.repairs[z.id] = makeRepair(world, scene, cx - Math.cos(a) * 6.2, cz - Math.sin(a) * 6.2, a);
   }
+
+  // ── 🛡️ 면역 요새 (혈관 구역과 폐 구역 사이 바깥 들판) ──
+  world.immune = makeImmuneFort(world, scene, 240, ZONE_RING + 10);
 
   // ── 집 (플레이어 색 지붕) ──
   const n = playerColors.length;
@@ -391,15 +394,18 @@ function decorateZone(world, scene, id, cx, cz, a) {
   const put = (mesh, dist, s = 0, y = 0) => { mesh.position.copy(P(dist, s, y)); scene.add(mesh); return mesh; };
   const face = -a + Math.PI / 2; // 구역 중심을 향하는 방향
   const A = world.anims;
+  // Tripo 건물이 같은 기관을 보여 주므로, 불러오면 숨길 소품
+  const organ = world.organProps[id] = [];
+  const hideLater = (...ms) => { organ.push(...ms); return ms[0]; };
 
   if (id === 'lungs') {
     // 숨 쉬는 폐 풍선 2개 + 움직이는 산소 상자 컨베이어
     const lungs = [];
     for (const s of [-1, 1]) {
       const l = put(outline(new THREE.Mesh(new THREE.SphereGeometry(1.6, 24, 18), toon(0xff9ebb))), 5.2, s * 1.9, 2.4);
-      l.scale.set(1, 1.4, 0.9); lungs.push(l);
+      l.scale.set(1, 1.4, 0.9); lungs.push(l); hideLater(l);
     }
-    const tube = put(outline(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 2.4, 12), toon(0xffc2d4))), 5.2, 0, 4.8);
+    const tube = hideLater(put(outline(new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 2.4, 12), toon(0xffc2d4))), 5.2, 0, 4.8));
     A.push(t => { const b = 1 + Math.sin(t * 1.6) * 0.12; lungs.forEach(l => l.scale.set(b, 1.4 * b, 0.9 * b)); });
     const belt = put(outline(new THREE.Mesh(new THREE.BoxGeometry(10, 0.5, 1.6), toon(0x6c7a96)), 1.03), 2.8, 0, 0.3);
     belt.rotation.y = face + Math.PI / 2;
@@ -412,7 +418,7 @@ function decorateZone(world, scene, id, cx, cz, a) {
     A.push(t => boxes.forEach((b, i) => { const u = ((t * 0.12 + i / boxes.length) % 1) * 9 - 4.5; b.position.copy(P(2.8, u, 0.9)); }));
   } else if (id === 'brain') {
     const br = put(outline(new THREE.Mesh(new THREE.SphereGeometry(2.0, 28, 20), toon(0xf7a8d8))), 5, 0, 2.8);
-    br.scale.set(1.25, 0.95, 1);
+    br.scale.set(1.25, 0.95, 1); hideLater(br);
     for (let i = 0; i < 5; i++) { // 주름
       const f = new THREE.Mesh(new THREE.TorusGeometry(1.3 + i * 0.12, 0.09, 6, 24, Math.PI), toon(0xe27fbf));
       f.rotation.set(0, i * 0.6, 0); f.position.y = 0.2; br.add(f);
@@ -420,12 +426,12 @@ function decorateZone(world, scene, id, cx, cz, a) {
     const sparks = [];
     for (let i = 0; i < 10; i++) {
       const s = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff07a }));
-      s.position.copy(P(5 + (Math.random() - .5) * 4, (Math.random() - .5) * 5, 1 + Math.random() * 4)); scene.add(s); sparks.push(s);
+      s.position.copy(P(5 + (Math.random() - .5) * 4, (Math.random() - .5) * 5, 1 + Math.random() * 4)); scene.add(s); sparks.push(s); hideLater(s);
     }
     A.push(t => sparks.forEach((s, i) => { s.visible = Math.sin(t * 6 + i * 1.7) > 0.3; s.scale.setScalar(1 + Math.sin(t * 10 + i) * 0.4); }));
   } else if (id === 'digestive') {
     const st = put(outline(new THREE.Mesh(new THREE.SphereGeometry(1.8, 24, 18), toon(0xffb4a2))), 5.2, -1.5, 2.2);
-    st.scale.set(1.3, 1, 0.9); st.rotation.z = 0.5;
+    st.scale.set(1.3, 1, 0.9); st.rotation.z = 0.5; hideLater(st);
     const foods = [];
     const fc = [0xff595e, 0xffca3a, 0x8ac926, 0xff924c, 0xc77dff];
     for (let i = 0; i < 5; i++) {
@@ -436,15 +442,15 @@ function decorateZone(world, scene, id, cx, cz, a) {
   } else if (id === 'excretory') {
     for (const s of [-1, 1]) {
       const k = put(outline(new THREE.Mesh(new THREE.SphereGeometry(1.2, 20, 14), toon(0xc0392b))), 5.2, s * 2.6, 2.4);
-      k.scale.set(0.8, 1.3, 0.7);
+      k.scale.set(0.8, 1.3, 0.7); hideLater(k);
     }
-    const bl = put(outline(new THREE.Mesh(new THREE.SphereGeometry(1.1, 20, 14), toon(0xffe066))), 4.2, 0, 1.1);
+    const bl = hideLater(put(outline(new THREE.Mesh(new THREE.SphereGeometry(1.1, 20, 14), toon(0xffe066))), 4.2, 0, 1.1));
     for (const s of [-1, 1]) {
       const pipe = put(new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 2.4, 8), toon(0xffd6a5)), 4.8, s * 1.3, 2.0);
-      pipe.rotation.z = s * 0.9; pipe.rotation.y = face;
+      pipe.rotation.z = s * 0.9; pipe.rotation.y = face; hideLater(pipe);
     }
     const drops = [];
-    for (let i = 0; i < 3; i++) { const d = put(new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), toon(0x9bd5ff)), 4.2, 0, 0); drops.push(d); }
+    for (let i = 0; i < 3; i++) { const d = put(new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), toon(0x9bd5ff)), 4.2, 0, 0); drops.push(d); hideLater(d); }
     A.push(t => { bl.scale.setScalar(1 + Math.sin(t * 2) * 0.06); drops.forEach((d, i) => { const u = (t * 0.8 + i / 3) % 1; d.position.y = 2.2 - u * 2.2; }); });
   } else if (id === 'bone') {
     const mkBone = () => {
@@ -453,7 +459,7 @@ function decorateZone(world, scene, id, cx, cz, a) {
       for (const sx of [-2, 2]) for (const sz of [-.4, .4]) { const k = outline(new THREE.Mesh(new THREE.SphereGeometry(.6, 14, 10), m)); k.position.set(sx, sz, 0); g.add(k); }
       return g;
     };
-    const b1 = put(mkBone(), 5, 0, 3.2); b1.rotation.y = face; b1.rotation.z = 0.2;
+    const b1 = hideLater(put(mkBone(), 5, 0, 3.2)); b1.rotation.y = face; b1.rotation.z = 0.2;
     // 덤벨
     const db = new THREE.Group();
     db.add(rotZ(new THREE.Mesh(new THREE.CylinderGeometry(.15, .15, 2.2, 8), toon(0x888888))));

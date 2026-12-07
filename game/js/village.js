@@ -3,6 +3,7 @@
 // ══════════════════════════════════════════════════════════════
 import * as THREE from 'three';
 import { toon, outline, makeLabel } from './world.js';
+import { placeModel } from './models.js';
 
 export function grassTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 256;
@@ -151,10 +152,44 @@ export function makeZoneBuilding(world, scene, id, cx, cz, a) {
   }
   const out = 11.5;
   const x = cx + Math.cos(a) * out, z = cz + Math.sin(a) * out;
-  g.position.set(x, 0, z);
-  g.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)); // 앞면이 마을 가운데를 봄
-  scene.add(g);
-  world.colliders.push({ x, z, r: 4.2 });
+  const holder = new THREE.Group(); holder.add(g);
+  holder.position.set(x, 0, z);
+  holder.rotation.y = Math.atan2(-Math.cos(a), -Math.sin(a)); // 앞면이 마을 가운데를 봄
+  scene.add(holder);
+  world.colliders.push({ x, z, r: 4.6 });
+
+  // Tripo3D 기관 건물로 바꾸기 (불러오면 상자 건물은 숨김, 실패하면 그대로 둠)
+  const M = ORGAN_MODELS[id];
+  if (M) Promise.all(M.map(m => placeModel(holder, m.file, m.size, organMat).then(r => {
+    r.mesh.position.x += m.dx || 0; r.mesh.position.z += m.dz || 0; r.mesh.rotation.y = m.ry || 0;
+    return r;
+  }))).then(() => { g.visible = false; (world.organProps[id] || []).forEach(m => m.removeFromParent()); }).catch(e => console.warn('기관 건물 모델을 못 불러옴:', id, e));
+}
+
+// 기관 구역별 Tripo 모델 (앞면 = +Z = 구역 가운데 쪽)
+const ORGAN_MODELS = {
+  lungs:     [{ file: 'b_lungs', size: 9 }],
+  brain:     [{ file: 'plaza_brain', size: 12.5 }, { file: 'b_sensory', size: 6.5, dx: 9.5, dz: 1, ry: -0.5 }],
+  digestive: [{ file: 'b_stomach', size: 9 }],
+  excretory: [{ file: 'b_kidney', size: 9 }],
+  bone:      [{ file: 'b_bone_muscle', size: 9.5 }],
+  vessel:    [{ file: 'b_heart', size: 9 }],
+};
+// 모델 텍스처는 그대로 살리고, 빛은 다른 건물처럼 만화풍 계단으로
+const organMat = map => toon(0xffffff, { map });
+
+/** 🛡️ 면역 요새: 의사(면역력)의 상징 건물. 구역 사이 빈 들판에 세움 */
+export function makeImmuneFort(world, scene, angleDeg, r) {
+  const a = THREE.MathUtils.degToRad(angleDeg);
+  const x = Math.cos(a) * r, z = Math.sin(a) * r;
+  const holder = new THREE.Group();
+  holder.position.set(x, 0, z);
+  holder.rotation.y = Math.atan2(-x, -z); // 마을 가운데를 봄
+  scene.add(holder);
+  world.colliders.push({ x, z, r: 4.8 });
+  const lab = makeLabel('🛡️ 면역 요새', { size: 1.6, bg: 'rgba(40,110,200,.85)' }); lab.position.y = 11; holder.add(lab);
+  placeModel(holder, 'b_immune', 10, organMat).catch(e => { console.warn('면역 요새 모델을 못 불러옴', e); lab.visible = false; });
+  return { x, z, group: holder };
 }
 
 // ── 가로등 (밤에 켜짐) ──

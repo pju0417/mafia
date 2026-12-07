@@ -949,7 +949,8 @@ function frame() {
     }
     updPrompt();
     // ── 1인칭 카메라 ──
-    if (G.phase === 'meeting' && !G.me.alive) {
+    if (window.__freeCam) { /* 디버그: 카메라 직접 조종 */ }
+    else if (G.phase === 'meeting' && !G.me.alive) {
       camera.position.set(0, 16, 14); camera.rotation.set(-0.85, 0, 0); // 유령: 위에서 관전
     } else {
       if (G.phase === 'meeting' && G.speaker && G.speaker.alive && document.pointerLockElement !== canvas && look.id == null) {
@@ -968,7 +969,7 @@ function frame() {
     if (G.phase === 'night' && G.nightActor) $('hud-timer').textContent = fmt(timeLeft());
   } else {
     // 시작 화면: 맵 위를 천천히 도는 카메라
-    camera.position.set(Math.cos(t * 0.1) * 52, 24, Math.sin(t * 0.1) * 52); camera.lookAt(0, 2, 0);
+    if (!window.__freeCam) { camera.position.set(Math.cos(t * 0.1) * 52, 24, Math.sin(t * 0.1) * 52); camera.lookAt(0, 2, 0); }
   }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -977,4 +978,4 @@ frame();
 gameLoop();
 
 // 디버그용 노출
-window.__G = G; window.__W = world; window.__SAB = { SAB, startSabotage };
+window.__G = G; window.__W = world; window.__SAB = { SAB, startSabotage }; window.__CAM = camera;
