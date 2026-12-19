@@ -77,5 +77,42 @@ python3 -m http.server 8000
 - `js/missions.js` — 과학 미니게임
 - `js/main.js` — 게임 진행, 컴퓨터 플레이어, 화면
 - `js/models.js` — Tripo 건물 GLB 읽기 (라이브러리 없이 직접 읽음, 만화풍 재질로 바꿔 씀)
-- `assets/models/` — 기관 건물 모델 8개 (원본 ~7MB → 약 1.2~1.6MB로 줄인 것, 합계 약 12MB)
+- `assets/models/` — 게임이 읽는 기관 건물 모델 8개 (Blender로 다듬은 것, 각 약 1MB, 합계 약 8MB)
+- `assets/models_raw/` — 다듬기 전 Tripo 모델 (tools/shrink_glb.py로 줄이기만 한 것, 다시 다듬을 때 입력으로 씀)
 - `vendor/three.module.js` — Three.js r170 (MIT)
+
+## 건물 모델 다듬기 (Blender)
+Tripo로 만든 모델은 찰흙처럼 울퉁불퉁하고 텍스처에 점 노이즈가 많아서, Blender 스크립트로 자동으로 다듬습니다.
+
+![다듬기 전후 (각 쌍의 왼쪽이 원본, 오른쪽이 다듬은 것)](../docs/images/building_cleanup.jpg)
+
+- `tools/blender/clean_tripo.py` — 모델 하나 다듬기
+  - 복셀 리메시: 구멍과 찢어진 면이 없는 새 표면 만들기
+  - 스무딩: 표면을 매끈하게
+  - 폴리곤 3만 개로 정리하고 가중 법선 넣기
+  - 원본 색을 새 표면에 굽기
+  - 텍스처 정리: 노이즈를 지우고 색 수를 줄여 깨끗한 색면으로
+  - AO(은은한 그림자) 굽기
+  - 깨끗한 재질: 거칠기 0.55, 금속성 0
+- `tools/blender/clean_all.sh` — `assets/models_raw/` 전체를 다듬어 `assets/models/`에 저장
+
+PC에서 실행하기 (Blender 4.2 이상):
+```bash
+tools/blender/clean_all.sh
+```
+Blender가 PATH에 없을 때 (macOS 예시):
+```bash
+BLENDER="/Applications/Blender.app/Contents/MacOS/Blender" tools/blender/clean_all.sh
+```
+모델 하나만, 옵션을 바꿔서 다듬기:
+```bash
+blender -b -P tools/blender/clean_tripo.py -- game/assets/models_raw/b_heart.glb out.glb --colors 12 --smooth 8 --blend out.blend
+```
+`--blend`를 주면 Blender에서 열어 손볼 수 있는 .blend 파일도 함께 저장합니다.
+
+**팁:** Tripo에서 받은 줄이기 전 원본(약 7MB)을 `models_raw/`에 넣고 돌리면 결과가 더 세밀합니다. 이때 `--faces`는 그대로 두면 게임용 크기(약 1MB)로 맞춰집니다.
+
+옵션은 `clean_tripo.py` 맨 위 설명을 참고하세요.
+- `--colors`: 작을수록 더 만화 같음
+- `--smooth`: 클수록 더 매끈함
+- `--voxel`: 작을수록 세밀함
